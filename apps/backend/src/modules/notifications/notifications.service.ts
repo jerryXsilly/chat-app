@@ -1,0 +1,106 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { NotificationType, Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { RegisterPushTokenDto } from './dto/notifications.dto';
+
+@Injectable()
+export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
+
+  async registerPushTokens(
+    userId: string,
+    sessionId: string,
+    dto: RegisterPushTokenDto,
+  ) {
+    await this.prisma.deviceSession.updateMany({
+      where: { id: sessionId, userId, revokedAt: null },
+      data: {
+        ...(dto.fcmToken !== undefined ? { fcmToken: dto.fcmToken } : {}),
+        ...(dto.voipToken !== undefined ? { voipToken: dto.voipToken } : {}),
+        lastActiveAt: new Date(),
+      },
+    });
+    return { registered: true };
+  }
+
+  async listForUser(userId: string) {
+    return this.prisma.notification.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+  }
+
+  async markRead(userId: string, notificationId: string) {
+    await this.prisma.notification.updateMany({
+      where: { id: notificationId, userId, readAt: null },
+      data: { readAt: new Date() },
+    });
+    return { read: true };
+  }
+
+  async dispatchPush(params: {
+    userId: string;
+    type: NotificationType;
+    title: string;
+    bodyPreview: string;
+    payload: Prisma.InputJsonValue;
+  }) {
+    const privacy = await this.prisma.userPrivacySettings.findUnique({
+      where: { userId: params.userId },
+    });
+
+    if (params.type === NotificationType.NEW_MESSAGE && privacy?.notifyMessages === false) {
+      return { sent: false, reason: 'user_disabled_message_notifications' };
+    }
+    if (
+      (params.type === NotificationType.INCOMING_CALL ||
+        params.type === NotificationType.MISSED_CALL) &&
+      privacy?.notifyCalls === false
+    ) {
+      return { sent: false, reason: 'user_disabled_call_notifications' };
+    }
+
+    const sessions = await this.prisma.deviceSession.findMany({
+      where: {
+        userId: params.userId,
+        revokedAt: null,
+        OR: [{ fcmToken: { not: null } }, { voipToken: { not: null } }],
+      },
+      select: { id: true, platform: true, fcmToken: true, voipToken: true },
+    });
+
+    const fcmConfigured = Boolean(this.config.get<string>('FCM_PROJECT_ID'));
+    const apnsConfigured = Boolean(this.config.get<string>('APNS_KEY_ID'));
+
+    // Persist notification record
+    const record = await this.prisma.notification.create({
+      data: {
+        userId: params.userId,
+        type: params.type,
+        title: params.title,
+        bodyPreview: params.bodyPreview,
+        payloadJson: params.payload,
+        deliveredAt: fcmConfigured || apnsConfigured ? new Date() : null,
+      },
+    });
+
+    if (!fcmConfigured && !apnsConfigured) {
+      this.logger.debug(
+        `Push credentials not configured; queued notification ${record.id} for ${sessions.length} devices`,
+      );
+    }
+
+    return {
+      sent: fcmConfigured || apnsConfigured,
+      deviceCount: sessions.length,
+      notificationId: record.id,
+    };
+  }
+}

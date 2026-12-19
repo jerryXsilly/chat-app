@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Vela</string>
+	<key>CFBundleName</key>
+	<string>vela_mobile</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Vela uses the camera for video calls, profile photos, and encrypted media capture.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Vela uses the microphone for private video calls and video recording.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Vela accesses your photos and videos when you choose media to share or import into your Secure Vault.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Vela saves exported media back to your photo library only when you explicitly request it.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Vela uses Face ID to unlock your encrypted Secure Vault.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>voip</string>
+		<string>remote-notification</string>
+	</array>
+</dict>
+</plist>

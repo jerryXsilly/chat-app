@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vela-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vela
+      POSTGRES_PASSWORD: vela_dev_password
+      POSTGRES_DB: vela_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - vela_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vela -d vela_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: vela-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - vela_redis_data:/data
+
+  minio:
+    image: minio/minio:latest
+    container_name: vela-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: vela_minio
+      MINIO_ROOT_PASSWORD: vela_minio_secret_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - vela_minio_data:/data
+
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    container_name: vela-coturn
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+
+volumes:
+  vela_pg_data:
+  vela_redis_data:
+  vela_minio_data:
