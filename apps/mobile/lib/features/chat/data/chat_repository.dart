@@ -16,6 +16,16 @@ class ChatRepository {
     }
   }
 
+  /// One conversation with the peer's current profile and block state.
+  Future<ConversationModel> fetchConversation(String conversationId) async {
+    try {
+      final res = await _client.dio.get<Map<String, dynamic>>('/conversations/$conversationId');
+      return ConversationModel.fromJson(res.data!);
+    } catch (e) {
+      throw ApiClient.parseError(e);
+    }
+  }
+
   Future<ConversationModel> openDirectConversation(String targetUserId) async {
     try {
       final res = await _client.dio.post<Map<String, dynamic>>(

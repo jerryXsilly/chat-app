@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { AuthenticatedUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CompleteMediaUploadDto, PresignMediaUploadDto } from './dto/media.dto';
@@ -20,7 +20,7 @@ export class MediaController {
   @Post(':id/complete')
   completeUpload(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') mediaId: string,
+    @Param('id', ParseUUIDPipe) mediaId: string,
     @Body() dto: CompleteMediaUploadDto,
   ) {
     return this.mediaService.completeUpload(user.userId, mediaId, dto);
@@ -29,7 +29,7 @@ export class MediaController {
   @Get(':id/presign-download')
   presignDownload(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') mediaId: string,
+    @Param('id', ParseUUIDPipe) mediaId: string,
   ) {
     return this.mediaService.presignDownload(user.userId, mediaId);
   }

@@ -11,6 +11,10 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
+export class DeviceLinkDto {
+ @IsString() @MinLength(60) @MaxLength(512) envelope!:string;
+}
+
 export class UpdateProfileDto {
   @IsOptional()
   @IsString()
@@ -55,6 +59,19 @@ export class AvatarUploadUrlDto {
   @Min(1)
   @Max(5 * 1024 * 1024)
   sizeBytes!: number;
+}
+
+export class ConfirmPasswordDto {
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  password!: string;
+}
+
+export class ResetIdentityKeyDto extends ConfirmPasswordDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9+/]{43}=$/, { message: 'Invalid identity key' })
+  publicIdentityKey!: string;
 }
 
 export class SearchUsersQueryDto {

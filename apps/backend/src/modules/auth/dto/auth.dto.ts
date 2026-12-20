@@ -40,8 +40,10 @@ export class VerifyOtpDto {
 }
 
 export class SignupDto {
-  @IsString()
-  verificationToken!: string;
+  @IsOptional() @IsString()
+  verificationToken?: string;
+  @IsOptional() @Matches(/^[A-Za-z0-9_-]{43}$/)
+  recoveryCode?:string;
 
   @IsOptional()
   @IsEmail()
@@ -112,13 +114,21 @@ export class RefreshTokenDto {
 }
 
 export class ConfirmRecoveryDto {
-  @IsString()
-  verificationToken!: string;
+  @IsOptional() @IsString() verificationToken?:string;
+  @IsOptional() @Matches(/^[a-z0-9_]{3,30}$/) username?:string;
+  @IsOptional() @Matches(/^[A-Za-z0-9_-]{43}$/) recoveryCode?:string;
+  /** Replacement one-time code, stored in the same step so the account always keeps one. */
+  @IsOptional() @Matches(/^[A-Za-z0-9_-]{43}$/) newRecoveryCode?:string;
 
   @IsString()
   @MinLength(8)
   @MaxLength(128)
   newPassword!: string;
+}
+
+export class RotateRecoveryDto {
+ @IsString() @MinLength(8) @MaxLength(128) currentPassword!:string;
+ @Matches(/^[A-Za-z0-9_-]{43}$/) recoveryCode!:string;
 }
 
 export class ChangePasswordDto {

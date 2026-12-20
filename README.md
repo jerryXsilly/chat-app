@@ -1,46 +1,106 @@
-# Vela — Private Messaging, Video Calling & Encrypted Vault
+# Vela — Private Messaging, Calls & Encrypted Vault
 
-Vela is a cross-platform mobile messaging platform (**Flutter** for Android & iOS) backed by a modular **NestJS + PostgreSQL + Socket.IO + WebRTC + S3** architecture.
+Vela is a private, end-to-end encrypted 1:1 messenger with a Flutter Android app (`apps/mobile`) and a NestJS backend (`apps/backend`) that runs **for free on your own computer** using embedded PGlite and local encrypted file storage (no paid SMS, cloud hosting, or credit cards needed).
 
-## Implemented Capabilities
-- **Phase 1 — Auth & Accounts:** Email/Phone + 6-digit OTP verification, signup, password & OTP login, rotating refresh tokens per `DeviceSession`, password recovery (revokes all sessions), user search, profile editing, avatar pre-signed upload, account deletion.
-- **Phase 2 — Private Real-Time Messaging:** 1:1 chats, Socket.IO `/realtime` gateway, X25519 + HKDF + AES-256-GCM client-side E2EE, sent/delivered/read receipts, typing indicators, online & last-seen presence, reply, delete for me/everyone, local decrypted search, block & report.
-- **Phase 3 — Media Sharing:** Pre-signed S3/MinIO uploads & downloads with client-side AES-256-GCM encryption, camera/gallery selection, pre-send preview, upload/download progress bars, fullscreen photo viewer, in-app video player, and Save to Gallery.
-- **Phase 4 — 1:1 WebRTC Video Calling:** `flutter_webrtc` + Socket.IO signaling (`call:initiate`, `call:accept`, `call:reject`, `call:offer`, `call:answer`, `call:ice-candidate`, `call:end`), ephemeral HMAC STUN/TURN (`coturn`) credentials, mute/camera/flip controls, reconnection state, duration timer, and missed-call history/notifications.
-- **Phase 5 — Zero-Knowledge Secure Vault:** Local AES-256-GCM per-item encryption, 256-bit Vault Master Key wrapped via PBKDF2-HMAC-SHA256 (210k iterations) + iOS Keychain / Android Keystore (`local_auth` biometrics), 256-bit offline Recovery Key, private albums, import/move/export, `.nomedia` isolation, immediate background auto-lock & configurable inactivity timer, optional zero-knowledge encrypted cloud backup.
-- **Phase 6 & 7 — Notifications, Privacy & Security:** FCM/APNs token registry, privacy settings (`lastSeen`, `online`, `readReceipts`, `allowCallsFrom`, notification toggles), Helmet, strict DTO whitelisting, rate limiting, and automated unit + e2e security tests.
+> **AI Assistants:** All onboarding, rules, architecture notes, testing status, and the reusable setup prompt live together in [`docs/ai/`](docs/ai/START_HERE.md). Copy [`docs/ai/INITIAL_PROMPT.md`](docs/ai/INITIAL_PROMPT.md) to hand this project to any AI assistant.
 
-## Quick Start (Backend)
-1. Copy `infra/env/backend.env.example` to `apps/backend/.env` and set secrets/credentials (S3/MinIO, TURN, FCM/APNs).
-2. Start PostgreSQL, Redis, MinIO, and coturn:
-   ```bash
-   docker compose -f infra/docker-compose.yml up -d
-   ```
-3. Install, generate Prisma client, migrate, and run backend:
-   ```bash
-   cd apps/backend
-   npm install
-   npx prisma generate
-   npx prisma migrate dev
-   npm run start:dev
-   ```
-4. Run automated backend tests:
-   ```bash
-   npm --prefix apps/backend run build
-   npm --prefix apps/backend test
-   npm --prefix apps/backend run test:e2e
-   ```
+---
 
-## Quick Start (Flutter Mobile)
-1. Ensure Flutter SDK (`>=3.4.0`) is installed.
-2. Fetch packages & run tests:
-   ```bash
-   cd apps/mobile
-   flutter pub get
-   flutter analyze
-   flutter test
-   ```
-3. Run on Android/iOS emulator/device:
-   ```bash
-   flutter run --dart-define=VELA_API_URL=http://10.0.2.2:3000/api/v1
-   ```
+## Project Structure
+
+```text
+Chat/
+├── apps/
+│   ├── backend/              NestJS + Prisma + Socket.IO + embedded PGlite server
+│   └── mobile/               Flutter Android client
+├── docs/
+│   ├── ai/                   AI study & handover docs, daily runbooks, INITIAL_PROMPT.md
+│   └── *.md                  Technical architecture, API spec, security & deployment refs
+├── infra/                    Optional Docker / PostgreSQL / MinIO / coturn templates
+├── scripts/
+│   ├── linux/                Ubuntu/Linux setup, start, stop, tunnel, build & test scripts
+│   ├── windows/              Windows PowerShell / Batch launchers & handover exporter
+│   └── dev/                  Developer helper utilities
+├── package.json
+└── README.md
+```
+
+---
+
+## Quick Start (Linux / Ubuntu)
+
+Use Node.js 22 and npm for the server. To build the Android app, install Flutter, JDK 17 and the Android SDK as described in [the setup guide](docs/ai/SETUP_NEW_COMPUTER.md). From the project root, run the following commands.
+
+```bash
+# 1. Install dependencies and build the backend
+./scripts/linux/Setup-Vela.sh
+
+# 2. Start local backend (Wi-Fi / hotspot / USB)
+./scripts/linux/Start-Vela-LAN.sh --background
+
+# 3. Check server & database health + detected LAN IP
+./scripts/linux/Check-Vela-Health.sh
+
+# 4. Stop only the Vela backend when done
+./scripts/linux/Stop-Vela.sh
+```
+
+Other Linux scripts:
+- `./scripts/linux/Test-Vela.sh` — run all backend (`build`, `unit`, `e2e`, `local.cjs`) + Flutter (`analyze`, `test`) checks
+- `./scripts/linux/Build-Vela-APK.sh` — build debug APK (`apps/mobile/build/app/outputs/flutter-apk/app-debug.apk`)
+- `./scripts/linux/Start-Vela-Tunnel.sh --background` / `./scripts/linux/Stop-Vela-Tunnel.sh` — optional free temporary Cloudflare Quick Tunnel (`https://*.trycloudflare.com`) for remote mobile-data testing
+
+Full Linux daily guide: [`docs/ai/HOW_TO_RUN_ON_THIS_PC.md`](docs/ai/HOW_TO_RUN_ON_THIS_PC.md).
+
+---
+
+## Quick Start (Windows)
+
+```powershell
+cd "<PROJECT_ROOT>"
+.\scripts\windows\Start-Vela.cmd          # USB / emulator
+.\scripts\windows\Start-Vela.cmd -Lan     # Wi-Fi / hotspot phones
+```
+
+Toolchain helper & fresh PC setup: [`docs/ai/SETUP_NEW_COMPUTER.md`](docs/ai/SETUP_NEW_COMPUTER.md).
+
+---
+
+## Connect Your Android Phone
+
+1. Build the debug APK with `./scripts/linux/Build-Vela-APK.sh` or follow the [Windows build instructions](docs/ai/SETUP_NEW_COMPUTER.md). APKs and backup archives stay local.
+   - Copy `apps/mobile/build/app/outputs/flutter-apk/app-debug.apk` to the phone and install it.
+   - Over USB: `source ./scripts/linux/tools.sh && adb install -r apps/mobile/build/app/outputs/flutter-apk/app-debug.apk`
+2. On Vela's **Welcome** screen, tap **Server** (top right) and enter:
+   - **USB (`adb reverse tcp:3000 tcp:3000`):** `http://127.0.0.1:3000`
+   - **Same Wi-Fi or Phone Mobile Hotspot:** `http://<PC-LAN-IP>:3000` (shown by `Check-Vela-Health.sh`)
+   - **Remote mobile data (optional Quick Tunnel):** `https://<random>.trycloudflare.com` (printed by `Start-Vela-Tunnel.sh`)
+   - **Android emulator:** `http://10.0.2.2:3000`
+3. Create separate accounts on each phone, save your recovery codes privately, search usernames, and start chatting.
+
+---
+
+## Data & Backups
+
+- **All local data** (embedded PGlite DB, local secrets, encrypted uploads) lives in `apps/backend/.vela/`.
+- Never commit or share `apps/backend/.vela/secrets.json` or `.env*`, and never delete `.vela/` or `backups/`.
+- Stop the server (`./scripts/linux/Stop-Vela.sh`) before backing up `apps/backend/.vela/`. See [`docs/ai/DATA_MIGRATION.md`](docs/ai/DATA_MIGRATION.md).
+
+---
+
+## Documentation Index
+
+- **AI Onboarding & Operations (`docs/ai/`):**
+  - [`INITIAL_PROMPT.md`](docs/ai/INITIAL_PROMPT.md) — ready-to-paste master prompt for any AI assistant
+  - [`START_HERE.md`](docs/ai/START_HERE.md) — entry point & reading order
+  - [`HOW_TO_RUN_ON_THIS_PC.md`](docs/ai/HOW_TO_RUN_ON_THIS_PC.md) — daily Linux commands, phone connect, backups & troubleshooting
+  - [`SETUP_NEW_COMPUTER.md`](docs/ai/SETUP_NEW_COMPUTER.md) — setup guide (Linux & Windows)
+  - [`AI_CONTEXT.md`](docs/ai/AI_CONTEXT.md) — architecture, E2EE design, DB schema, invariants
+  - [`PROJECT_PROGRESS.md`](docs/ai/PROJECT_PROGRESS.md) — milestones, feature status, verification results
+  - [`AI_SCRATCHPAD.md`](docs/ai/AI_SCRATCHPAD.md) — current priorities, decisions, resume point
+  - [`AGENTS.md`](docs/ai/AGENTS.md) / [`CLAUDE.md`](docs/ai/CLAUDE.md) — assistant rules
+  - [`CORE_FUNCTIONALITY.md`](docs/ai/CORE_FUNCTIONALITY.md) — per-feature screen/API/event map
+  - [`TESTING_AND_VERIFICATION.md`](docs/ai/TESTING_AND_VERIFICATION.md) — test suites & manual device checklist
+  - [`FREE_INFRASTRUCTURE.md`](docs/ai/FREE_INFRASTRUCTURE.md) · [`DATA_MIGRATION.md`](docs/ai/DATA_MIGRATION.md) · [`FUTURE_ROADMAP.md`](docs/ai/FUTURE_ROADMAP.md) · [`HANDOVER_INVENTORY.md`](docs/ai/HANDOVER_INVENTORY.md)
+- **Technical Reference (`docs/`):**
+  - [`architecture.md`](docs/architecture.md) · [`security-model.md`](docs/security-model.md) · [`api-spec.md`](docs/api-spec.md) · [`deployment.md`](docs/deployment.md) · [`zero-cost-guide.md`](docs/zero-cost-guide.md) · [`testing-report.md`](docs/testing-report.md) · [`fixed-bugs.md`](docs/fixed-bugs.md) · [`limitations.md`](docs/limitations.md)

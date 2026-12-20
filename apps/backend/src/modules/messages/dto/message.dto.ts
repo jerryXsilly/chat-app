@@ -1,6 +1,7 @@
 import {
+  ArrayMaxSize,
   IsArray,
-  IsEnum,
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
@@ -8,6 +9,13 @@ import {
   MinLength,
 } from 'class-validator';
 import { MessageType } from '@prisma/client';
+
+export const CLIENT_MESSAGE_TYPES: MessageType[] = [
+  MessageType.TEXT,
+  MessageType.IMAGE,
+  MessageType.VIDEO,
+  MessageType.FILE,
+];
 
 export class SendMessageDto {
   @IsUUID()
@@ -18,7 +26,8 @@ export class SendMessageDto {
   @MaxLength(64)
   clientMsgId!: string;
 
-  @IsEnum(MessageType)
+  /** SYSTEM messages are server-generated only; clients cannot send them. */
+  @IsIn(CLIENT_MESSAGE_TYPES)
   type!: MessageType;
 
   @IsString()
@@ -42,6 +51,7 @@ export class SendMessageDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(1)
   @IsUUID('4', { each: true })
   attachmentIds?: string[];
 }

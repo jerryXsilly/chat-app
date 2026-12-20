@@ -3,7 +3,7 @@ enum VaultAuthMode { pin, password }
 enum VaultMediaType { image, video }
 
 enum VaultAutoLockDuration {
-  immediate(0, 'Immediately'),
+  immediate(0, 'When leaving Vault'),
   seconds30(30, '30 seconds'),
   minute1(60, '1 minute'),
   minutes5(300, '5 minutes');
@@ -60,7 +60,7 @@ class VaultAlbumModel {
 class VaultItemModel {
   const VaultItemModel({
     required this.id,
-    this.albumId,
+    this.albumId,this.originalAlbumId,
     required this.mediaType,
     required this.localBlobFileName,
     required this.wrappedFileKeyB64,
@@ -71,6 +71,8 @@ class VaultItemModel {
 
   final String id;
   final String? albumId;
+  final String? originalAlbumId;
+  String get bindingAlbum=>originalAlbumId??albumId??'root';
   final VaultMediaType mediaType;
   final String localBlobFileName;
   final String wrappedFileKeyB64;
@@ -78,10 +80,10 @@ class VaultItemModel {
   final DateTime createdAt;
   final String? cloudItemId;
 
-  VaultItemModel copyWith({String? albumId, String? cloudItemId}) {
+  VaultItemModel copyWith({String? albumId, String? cloudItemId,bool moveToRoot=false}) {
     return VaultItemModel(
       id: id,
-      albumId: albumId ?? this.albumId,
+      albumId:moveToRoot?null:albumId ?? this.albumId,originalAlbumId:bindingAlbum,
       mediaType: mediaType,
       localBlobFileName: localBlobFileName,
       wrappedFileKeyB64: wrappedFileKeyB64,
@@ -93,7 +95,7 @@ class VaultItemModel {
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'albumId': albumId,
+        'albumId': albumId,'originalAlbumId':bindingAlbum,
         'mediaType': mediaType.name,
         'localBlobFileName': localBlobFileName,
         'wrappedFileKeyB64': wrappedFileKeyB64,
@@ -104,7 +106,7 @@ class VaultItemModel {
 
   factory VaultItemModel.fromJson(Map<String, dynamic> json) => VaultItemModel(
         id: json['id'] as String,
-        albumId: json['albumId'] as String?,
+        albumId: json['albumId'] as String?,originalAlbumId:json['originalAlbumId'] as String?,
         mediaType: json['mediaType'] == 'video'
             ? VaultMediaType.video
             : VaultMediaType.image,

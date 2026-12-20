@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../core/theme/vela_theme.dart';
@@ -40,7 +40,7 @@ class _VaultSetupViewState extends ConsumerState<_VaultSetupView> {
   final _secretController = TextEditingController();
   final _confirmController = TextEditingController();
   VaultAuthMode _mode = VaultAuthMode.pin;
-  bool _enableBiometrics = true;
+  bool _enableBiometrics = false;
   bool _canBiometrics = false;
   bool _saving = false;
   String? _recoveryKey;
@@ -61,6 +61,12 @@ class _VaultSetupViewState extends ConsumerState<_VaultSetupView> {
     super.dispose();
   }
 
+  Future<void> _restore()async{
+ String code='',pin='';
+ final confirm=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Restore encrypted vault'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('Use your vault recovery key and choose a new PIN for this device.'),TextField(onChanged:(v)=>code=v,autocorrect:false,decoration:const InputDecoration(labelText:'Vault recovery key')),TextField(onChanged:(v)=>pin=v,obscureText:true,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'New 4–8 digit PIN'))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Restore'))]));
+ if(confirm!=true||!mounted)return;setState(()=>_saving=true);
+ try{await ref.read(vaultControllerProvider.notifier).restore(code.trim(),pin);}catch(e){if(mounted)setState(()=>_error=e is StateError?e.message:'Restore failed. Check your vault recovery key, the new PIN and your connection.');}finally{if(mounted)setState(()=>_saving=false);}
+  }
   Future<void> _initialize() async {
     final s1 = _secretController.text.trim();
     final s2 = _confirmController.text.trim();
@@ -103,7 +109,7 @@ class _VaultSetupViewState extends ConsumerState<_VaultSetupView> {
     if (_recoveryKey != null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Save Recovery Key')),
-        body: Padding(
+        body: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -134,9 +140,9 @@ class _VaultSetupViewState extends ConsumerState<_VaultSetupView> {
                   ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(height:24),
               FilledButton(
-                onPressed: () => setState(() => _recoveryKey = null),
+                onPressed: ()=>ref.read(vaultControllerProvider.notifier).finishSetup(),
                 child: const Text('I Saved My Recovery Key'),
               ),
             ],
@@ -228,6 +234,7 @@ class _VaultSetupViewState extends ConsumerState<_VaultSetupView> {
               onPressed: _saving ? null : _initialize,
               child: const Text('Create Encrypted Vault'),
             ),
+            TextButton(onPressed:_saving?null:_restore,child:const Text('Restore an encrypted backup')),
           ],
         ),
       ),
@@ -249,12 +256,7 @@ class _VaultLockViewState extends ConsumerState<_VaultLockView> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() {
-      final meta = ref.read(vaultControllerProvider).metadata;
-      if (meta?.biometricEnabled == true) {
-        ref.read(vaultControllerProvider.notifier).unlockWithBiometrics();
-      }
-    });
+
   }
 
   @override
@@ -409,7 +411,7 @@ class _VaultDashboardView extends ConsumerWidget {
   }
 
   Future<void> _showImportSheet(BuildContext context, WidgetRef ref) async {
-    final picker = ImagePicker();
+    final picker = ImagePicker();final controller=ref.read(vaultControllerProvider.notifier);
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -421,14 +423,7 @@ class _VaultDashboardView extends ConsumerWidget {
               title: const Text('Capture Photo into Vault'),
               onTap: () async {
                 Navigator.pop(ctx);
-                final picked = await picker.pickImage(source: ImageSource.camera);
-                if (picked != null) {
-                  await ref.read(vaultControllerProvider.notifier).importFile(
-                        file: File(picked.path),
-                        mediaType: VaultMediaType.image,
-                        moveFromDevice: true,
-                      );
-                }
+                await controller.pick(()async{final x=await picker.pickImage(source:ImageSource.camera);return x==null?null:File(x.path);},VaultMediaType.image,camera:true);
               },
             ),
             ListTile(
@@ -436,13 +431,7 @@ class _VaultDashboardView extends ConsumerWidget {
               title: const Text('Import Photo from Gallery'),
               onTap: () async {
                 Navigator.pop(ctx);
-                final picked = await picker.pickImage(source: ImageSource.gallery);
-                if (picked != null) {
-                  await ref.read(vaultControllerProvider.notifier).importFile(
-                        file: File(picked.path),
-                        mediaType: VaultMediaType.image,
-                      );
-                }
+                await controller.pick(()async{final x=await picker.pickImage(source:ImageSource.gallery);return x==null?null:File(x.path);},VaultMediaType.image);
               },
             ),
             ListTile(
@@ -450,13 +439,7 @@ class _VaultDashboardView extends ConsumerWidget {
               title: const Text('Import Video from Gallery'),
               onTap: () async {
                 Navigator.pop(ctx);
-                final picked = await picker.pickVideo(source: ImageSource.gallery);
-                if (picked != null) {
-                  await ref.read(vaultControllerProvider.notifier).importFile(
-                        file: File(picked.path),
-                        mediaType: VaultMediaType.video,
-                      );
-                }
+                await controller.pick(()async{final x=await picker.pickVideo(source:ImageSource.gallery);return x==null?null:File(x.path);},VaultMediaType.video);
               },
             ),
           ],
@@ -507,6 +490,7 @@ class _VaultDashboardView extends ConsumerWidget {
         ),
         body: Column(
           children: [
+            if(vaultState.error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(vaultState.error!)),
             SizedBox(
               height: 54,
               child: ListView(

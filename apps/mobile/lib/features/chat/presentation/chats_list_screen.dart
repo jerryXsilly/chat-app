@@ -1,10 +1,26 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import '../../../core/theme/vela_theme.dart';
+import '../../../core/crypto/e2ee_service.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/widgets/user_avatar.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../settings/presentation/link_device.dart';
 import 'chat_controller.dart';
+import 'inbox.dart';
+
+String _timeLabel(DateTime? at) {
+  if (at == null) return '';
+  final local = at.toLocal();
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(local.year, local.month, local.day);
+  if (day == today) return DateFormat.jm().format(local);
+  if (day == today.subtract(const Duration(days: 1))) return 'Yesterday';
+  if (today.difference(day).inDays < 7) return DateFormat.E().format(local);
+  return DateFormat.yMd().format(local);
+}
 
 class ChatsListScreen extends ConsumerStatefulWidget {
   const ChatsListScreen({super.key});
@@ -20,6 +36,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationsProvider);
     final currentUserId = ref.watch(authControllerProvider).valueOrNull?.id;
+    final unreadNotifications = ref.watch(unreadNotificationsProvider);
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -27,7 +44,16 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
         title: const Text('Chats'),
         actions: [
           IconButton(
-            tooltip: 'New Chat',
+            tooltip: unreadNotifications > 0 ? 'Notifications, $unreadNotifications unread' : 'Notifications',
+            icon: Badge(
+              isLabelVisible: unreadNotifications > 0,
+              label: Text(unreadNotifications > 99 ? '99+' : '$unreadNotifications'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const Inbox())),
+          ),
+          IconButton(
+            tooltip: 'New chat',
             icon: const Icon(Icons.edit_square),
             onPressed: () => context.push('/users/search'),
           ),
@@ -35,6 +61,13 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
       ),
       body: Column(
         children: [
+          if (!ref.read(e2eeServiceProvider).ready)
+            ListTile(
+              leading: const Icon(Icons.key),
+              title: const Text('Link chat keys'),
+              subtitle: const Text('Restore encrypted chats from your original device.'),
+              onTap: () => linkDevice(context, ref),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             child: TextField(
@@ -50,16 +83,21 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
             child: conversationsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(err.toString()),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () => ref.read(conversationsProvider.notifier).refresh(),
-                      child: const Text('Retry'),
-                    ),
-                  ],
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.cloud_off_rounded, size: 40),
+                      const SizedBox(height: 12),
+                      Text(ApiClient.parseError(err).message, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton.tonal(
+                        onPressed: () => ref.invalidate(conversationsProvider),
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               data: (conversations) {
@@ -68,40 +106,33 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                   final name = c.peer?.displayName.toLowerCase() ?? '';
                   final handle = c.peer?.username.toLowerCase() ?? '';
                   final preview = c.lastMessagePreview?.toLowerCase() ?? '';
-                  return name.contains(_searchQuery) ||
-                      handle.contains(_searchQuery) ||
-                      preview.contains(_searchQuery);
+                  return name.contains(_searchQuery) || handle.contains(_searchQuery) || preview.contains(_searchQuery);
                 }).toList();
 
                 if (filtered.isEmpty) {
-                  return Center(
-                    child: Padding(
+                  return RefreshIndicator(
+                    onRefresh: () => ref.read(conversationsProvider.notifier).refresh(),
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(28),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.forum_outlined,
-                            size: 46,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _searchQuery.isEmpty
-                                ? 'No conversations yet'
-                                : 'No matching conversations',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          FilledButton.icon(
+                      children: [
+                        const SizedBox(height: 60),
+                        Icon(Icons.forum_outlined, size: 46, color: theme.colorScheme.primary),
+                        const SizedBox(height: 12),
+                        Text(
+                          _searchQuery.isEmpty ? 'No conversations yet' : 'No matching conversations',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 12),
+                        Center(
+                          child: FilledButton.icon(
                             onPressed: () => context.push('/users/search'),
                             icon: const Icon(Icons.person_search_rounded),
-                            label: const Text('Find People'),
+                            label: const Text('Find people'),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   );
                 }
@@ -109,58 +140,28 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                 return RefreshIndicator(
                   onRefresh: () => ref.read(conversationsProvider.notifier).refresh(),
                   child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const Divider(height: 1, indent: 78),
                     itemBuilder: (context, index) {
                       final conv = filtered[index];
                       final peer = conv.peer;
-                      final displayName = peer?.displayName ?? 'Vela User';
-                      final isOnline = peer?.isOnline ?? false;
-                      final timeLabel = conv.lastMessageAt != null
-                          ? DateFormat.jm().format(conv.lastMessageAt!.toLocal())
-                          : '';
+                      final displayName = peer?.displayName ?? 'Vela user';
                       final isMine = conv.lastMessageSenderId == currentUserId;
                       final preview = conv.lastMessagePreview ?? 'Start an encrypted chat';
+                      final unread = conv.unreadCount;
 
                       return ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 6,
-                        ),
-                        leading: Stack(
-                          children: [
-                            CircleAvatar(
-                              radius: 26,
-                              backgroundColor: VelaColors.primarySoft,
-                              child: Text(
-                                displayName.isNotEmpty
-                                    ? displayName[0].toUpperCase()
-                                    : '?',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: theme.colorScheme.primary,
-                                ),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        leading: peer == null
+                            ? const CircleAvatar(radius: 26, child: Icon(Icons.person_outline))
+                            : UserAvatar(
+                                userId: peer.userId,
+                                name: displayName,
+                                objectKey: peer.avatarObjectKey,
+                                radius: 26,
+                                online: peer.isOnline,
                               ),
-                            ),
-                            if (isOnline)
-                              Positioned(
-                                right: 0,
-                                bottom: 0,
-                                child: Container(
-                                  width: 13,
-                                  height: 13,
-                                  decoration: BoxDecoration(
-                                    color: VelaColors.vaultShield,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: theme.scaffoldBackgroundColor,
-                                      width: 2,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
                         title: Row(
                           children: [
                             Expanded(
@@ -172,9 +173,11 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                               ),
                             ),
                             Text(
-                              timeLabel,
+                              _timeLabel(conv.lastMessageAt),
                               style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                                color: unread > 0
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurface.withValues(alpha: 0.6),
                               ),
                             ),
                           ],
@@ -188,26 +191,27 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
+                                  fontWeight: unread > 0 ? FontWeight.w600 : FontWeight.normal,
                                 ),
                               ),
                             ),
-                            if (conv.unreadCount > 0)
-                              Container(
-                                margin: const EdgeInsets.only(left: 8),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.primary,
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text(
-                                  '${conv.unreadCount}',
-                                  style: TextStyle(
-                                    color: theme.colorScheme.onPrimary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                            if (unread > 0)
+                              Semantics(
+                                label: '$unread unread',
+                                child: Container(
+                                  margin: const EdgeInsets.only(left: 8),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primary,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    unread > 99 ? '99+' : '$unread',
+                                    style: TextStyle(
+                                      color: theme.colorScheme.onPrimary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ),

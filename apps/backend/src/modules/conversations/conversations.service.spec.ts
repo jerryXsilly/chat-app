@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { ConversationType, VisibilityScope } from '@prisma/client';
 import { ConversationsService } from './conversations.service';
+import { ConversationReadEvent, realtimeEvents } from '../realtime/realtime-events';
 
 describe('ConversationsService', () => {
   let service: ConversationsService;
@@ -77,5 +78,26 @@ describe('ConversationsService', () => {
     expect(conv.id).toBe('conv-1');
     expect(conv.peer?.isOnline).toBe(false);
     expect(conv.peer?.lastSeenAt).toBeNull();
+  });
+
+  it('publishes read receipts for both the REST and the socket path', async () => {
+    prisma.conversationParticipant.findUnique.mockResolvedValue({ userId: 'u1' });
+    prisma.messageReceipt.findMany.mockResolvedValue([{ messageId: 'm1' }, { messageId: 'm2' }]);
+    const events: ConversationReadEvent[] = [];
+    const listener = (e: ConversationReadEvent) => events.push(e);
+    realtimeEvents.on('conversation:read', listener);
+    try {
+      const res = await service.markConversationRead('conv-1', 'u1');
+      expect(res.readMessageIds).toEqual(['m1', 'm2']);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ conversationId: 'conv-1', readerId: 'u1', messageIds: ['m1', 'm2'] });
+    } finally {
+      realtimeEvents.off('conversation:read', listener);
+    }
+  });
+
+  it('refuses to show a conversation to non-participants', async () => {
+    prisma.conversationParticipant.findUnique.mockResolvedValue(null);
+    await expect(service.getForUser('conv-1', 'intruder')).rejects.toThrow(ForbiddenException);
   });
 });

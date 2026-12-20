@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Ip,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -15,7 +16,7 @@ import { AuthenticatedUser, CurrentUser } from '../../common/decorators/current-
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AuthService } from './auth.service';
 import {
-  ChangePasswordDto,
+  ChangePasswordDto, RotateRecoveryDto,
   ConfirmRecoveryDto,
   LoginDto,
   RefreshTokenDto,
@@ -27,6 +28,11 @@ import {
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  @Get('options')
+  options() {
+    return this.authService.authOptions();
+  }
 
   @Post('otp/request')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
@@ -75,6 +81,9 @@ export class AuthController {
     return this.authService.confirmRecovery(dto);
   }
 
+  @Post('recovery/rotate') @UseGuards(JwtAuthGuard) @Throttle({ default: { limit:5, ttl:60000 } })
+  rotate(@CurrentUser() user:AuthenticatedUser,@Body() dto:RotateRecoveryDto){return this.authService.rotateRecovery(user.userId,dto)}
+
   @Post('password/change')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -88,9 +97,16 @@ export class AuthController {
     return this.authService.listSessions(user.userId, user.sessionId);
   }
 
+  /** Signs out every other device; the calling session stays active. */
+  @Delete('sessions')
+  @UseGuards(JwtAuthGuard)
+  revokeOtherSessions(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.revokeOtherSessions(user.userId, user.sessionId);
+  }
+
   @Delete('sessions/:id')
   @UseGuards(JwtAuthGuard)
-  revokeSession(@CurrentUser() user: AuthenticatedUser, @Param('id') sessionId: string) {
+  revokeSession(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) sessionId: string) {
     return this.authService.revokeSession(user.userId, sessionId);
   }
 }

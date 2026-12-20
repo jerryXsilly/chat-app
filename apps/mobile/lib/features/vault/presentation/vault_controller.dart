@@ -60,18 +60,38 @@ class VaultState {
 class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
   SecretKey? _activeVmk;
   Timer? _inactivityTimer;
+  int _generation=0;
+  ({File file,VaultMediaType type,String? album,bool camera})? _pending;
+  Future<void> pick(Future<File?> Function() choose,VaultMediaType type,{bool camera=false})async{
+    final generation=_generation;
+    final album=state.selectedAlbumId;
+    try {
+      final file=await choose();
+      if(file==null || generation!=_generation)return;
+      _pending=(file:file,type:type,album:album,camera:camera);
+      if(_activeVmk==null){state=state.copyWith(error:'Unlock to finish importing your selection.');return;}
+      await _finishImport();
+    }catch(e){if(generation==_generation)state=state.copyWith(error:'Unable to import media. $e');}
+  }
+  Future<void> _finishImport()async{
+    final p=_pending;if(p==null)return;
+    _pending=null;selectAlbum(p.album);
+    try{await importFile(file:p.file,mediaType:p.type,moveFromDevice:p.camera);}catch(e){state=state.copyWith(error:'Unable to save this item. $e');}
+  }
   final _uuid = const Uuid();
 
   SecretKey? get activeVmk => _activeVmk;
 
   @override
   VaultState build() {
+    final storage=ref.watch(vaultStorageServiceProvider);
     WidgetsBinding.instance.addObserver(this);
     ref.onDispose(() {
+      _generation++;_pending=null;
       WidgetsBinding.instance.removeObserver(this);
       _inactivityTimer?.cancel();
       _activeVmk = null;
-      ref.read(vaultStorageServiceProvider).wipeTempPlaybackFiles();
+      storage.wipeTempPlaybackFiles();
     });
     Future.microtask(_checkInitialization);
     return const VaultState(status: VaultStatus.loading);
@@ -87,14 +107,16 @@ class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
   }
 
   Future<void> _checkInitialization() async {
+    final generation=_generation;
     final crypto = ref.read(vaultCryptoServiceProvider);
     final initialized = await crypto.isInitialized();
+    if(generation!=_generation)return;
     if (!initialized) {
       state = const VaultState(status: VaultStatus.uninitialized);
       return;
     }
     final meta = await crypto.loadMetadata();
-    state = VaultState(status: VaultStatus.locked, metadata: meta);
+    if(generation==_generation)state = VaultState(status: VaultStatus.locked, metadata: meta);
   }
 
   void recordUserActivity() {
@@ -105,7 +127,7 @@ class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
   void _resetInactivityTimer() {
     _inactivityTimer?.cancel();
     final seconds = state.metadata?.autoLockSeconds ?? 30;
-    if (seconds <= 0) return;
+    if(seconds<=0)return;
     _inactivityTimer = Timer(Duration(seconds: seconds), lockVault);
   }
 
@@ -126,16 +148,17 @@ class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
           const VaultIndex(albums: [], items: []),
           res.vmk,
         );
-    state = VaultState(
-      status: VaultStatus.unlocked,
-      metadata: meta,
-      albums: const [],
-      items: const [],
-    );
-    _resetInactivityTimer();
+    state=VaultState(status:VaultStatus.uninitialized,metadata:meta);
     return res.recoveryKey;
   }
 
+  void finishSetup(){
+    if(_activeVmk==null){state=VaultState(status:VaultStatus.locked,metadata:state.metadata);return;}
+    state=VaultState(status:VaultStatus.unlocked,metadata:state.metadata);_resetInactivityTimer();
+  }
+  Future<void> restore(String code,String pin)async{
+    final key=await ref.read(vaultStorageServiceProvider).restoreBackup(code,pin);await _openWithVmk(key);
+  }
   Future<bool> unlockWithSecret(String secret) async {
     if (state.lockoutUntil != null && DateTime.now().isBefore(state.lockoutUntil!)) {
       final remaining = state.lockoutUntil!.difference(DateTime.now()).inSeconds;
@@ -207,6 +230,7 @@ class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
       failedAttempts: 0,
     );
     _resetInactivityTimer();
+    await _finishImport();
   }
 
   void lockVault() {
@@ -270,19 +294,7 @@ class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
     state = state.copyWith(
       albums: state.albums.where((a) => a.id != albumId).toList(),
       items: state.items
-          .map((i) => i.albumId == albumId
-              ? VaultItemModel(
-                  id: i.id,
-                  albumId: null,
-                  mediaType: i.mediaType,
-                  localBlobFileName: i.localBlobFileName,
-                  wrappedFileKeyB64: i.wrappedFileKeyB64,
-                  fileSizeBytes: i.fileSizeBytes,
-                  createdAt: i.createdAt,
-                  cloudItemId: i.cloudItemId,
-                )
-              : i)
-          .toList(),
+          .map((i)=>i.albumId==albumId?i.copyWith(moveToRoot:true):i).toList(),
       clearSelectedAlbum: state.selectedAlbumId == albumId,
     );
     await _persistIndex();
@@ -302,17 +314,19 @@ class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
       mediaType: mediaType,
       vmk: vmk,
       albumId: state.selectedAlbumId,
-      deleteSourceAfterImport: moveFromDevice,
+      deleteSourceAfterImport: false,
     );
+    if(_activeVmk!=vmk)throw StateError('Unlock the vault and retry.');
+    state=state.copyWith(items:[item,...state.items]);await _persistIndex();
+    if(moveFromDevice&&await file.exists()){try{await file.delete();}catch(_){}}
     if (state.metadata?.cloudBackupEnabled == true) {
       try {
-        item = await storage.backupItemToCloud(item, vmk);
+        await syncCloudBackupNow();
       } catch (_) {
-        // Local encrypted copy remains safe even if offline
+        state=state.copyWith(error:'Saved locally. Retry backup from Vault Security.');
       }
     }
-    state = state.copyWith(items: [item, ...state.items]);
-    await _persistIndex();
+
   }
 
   Future<void> deleteItem(VaultItemModel item) async {
@@ -371,15 +385,19 @@ class VaultController extends Notifier<VaultState> with WidgetsBindingObserver {
     final vmk = _activeVmk;
     if (vmk == null) return;
     final storage = ref.read(vaultStorageServiceProvider);
+    final remote=await storage.backupCatalog(state.albums,vmk);
     final updatedItems = <VaultItemModel>[];
     for (final item in state.items) {
-      if (item.cloudItemId == null) {
+      if(_activeVmk!=vmk)return;
+      if (!remote.contains(item.id)) {
         updatedItems.add(await storage.backupItemToCloud(item, vmk));
       } else {
-        updatedItems.add(item);
+        updatedItems.add(item.copyWith(cloudItemId:item.id));
       }
     }
-    state = state.copyWith(items: updatedItems);
+    if(_activeVmk!=vmk)return;
+    final byId={for(final item in updatedItems)item.id:item};
+    state = state.copyWith(items:state.items.map((i)=>i.copyWith(cloudItemId:byId[i.id]?.cloudItemId)).toList());
     await _persistIndex();
   }
 }

@@ -4,6 +4,7 @@
   "private": true,
   "description": "Vela — Cross-Platform Private Messaging, WebRTC Video Calling & Encrypted Secure Vault",
   "scripts": {
+    "start": "npm --prefix apps/backend run local",
     "backend:dev": "npm --prefix apps/backend run start:dev",
     "backend:build": "npm --prefix apps/backend run build",
     "backend:test": "npm --prefix apps/backend run test",

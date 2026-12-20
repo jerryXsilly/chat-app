@@ -1,4 +1,82 @@
+import 'dart:convert';
 import '../../auth/data/auth_models.dart';
+
+/// Content of a FILE message. It is stored as JSON inside the end-to-end
+/// encrypted message text, so the server never sees file names or types.
+class FileMessageInfo {
+  const FileMessageInfo({
+    required this.name,
+    required this.mimeType,
+    required this.sizeBytes,
+    this.caption,
+  });
+
+  static const _marker = 'vela-file';
+
+  final String name;
+  final String mimeType;
+  final int sizeBytes;
+  final String? caption;
+
+  String encode() => jsonEncode({
+        't': _marker,
+        'v': 1,
+        'name': name,
+        'mime': mimeType,
+        'size': sizeBytes,
+        if (caption != null && caption!.isNotEmpty) 'caption': caption,
+      });
+
+  static FileMessageInfo? tryParse(String? text) {
+    if (text == null || !text.startsWith('{')) return null;
+    try {
+      final data = jsonDecode(text);
+      if (data is! Map || data['t'] != _marker) return null;
+      final name = data['name'];
+      if (name is! String || name.isEmpty) return null;
+      final mime = data['mime'];
+      final size = data['size'];
+      final caption = data['caption'];
+      return FileMessageInfo(
+        name: name.length > 200 ? name.substring(0, 200) : name,
+        mimeType: mime is String && mime.contains('/') && mime.length < 128 ? mime : 'application/octet-stream',
+        sizeBytes: size is num ? size.toInt() : 0,
+        caption: caption is String && caption.isNotEmpty ? caption : null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String get readableSize => formatBytes(sizeBytes);
+}
+
+String formatBytes(int bytes) {
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// Placeholder captions older clients stored for media without a caption.
+const _mediaPlaceholders = {'[Photo]', '[Video]'};
+
+/// One-line summary of a message for the chat list and notifications.
+String messagePreview({required String type, required String? text, bool deleted = false}) {
+  if (deleted) return 'This message was deleted';
+  final clean = (text ?? '').trim();
+  switch (type) {
+    case 'IMAGE':
+      return clean.isEmpty || _mediaPlaceholders.contains(clean) || clean.startsWith('[') ? 'Photo' : 'Photo: $clean';
+    case 'VIDEO':
+      return clean.isEmpty || _mediaPlaceholders.contains(clean) || clean.startsWith('[') ? 'Video' : 'Video: $clean';
+    case 'FILE':
+      final info = FileMessageInfo.tryParse(text);
+      return info == null ? 'File' : 'File: ${info.name}';
+    default:
+      return clean;
+  }
+}
 
 class MessageReceiptModel {
   const MessageReceiptModel({
@@ -131,6 +209,20 @@ class MessageModel {
   bool get isDelivered => receipts.any((r) => r.deliveredAt != null);
   bool get isRead => receipts.any((r) => r.readAt != null);
 
+  /// Name, type and size of a FILE message (null for other types).
+  FileMessageInfo? get fileInfo => type == 'FILE' ? FileMessageInfo.tryParse(decryptedText) : null;
+
+  /// Text shown inside the bubble (captions only for media and files).
+  String get displayText {
+    if (isDeletedForEveryone) return 'This message was deleted';
+    final text = decryptedText ?? '';
+    if (type == 'FILE') return fileInfo?.caption ?? (fileInfo == null ? text : '');
+    if ((type == 'IMAGE' || type == 'VIDEO') && _mediaPlaceholders.contains(text.trim())) return '';
+    return text;
+  }
+
+  String get preview => messagePreview(type: type, text: decryptedText, deleted: isDeletedForEveryone);
+
   MessageModel copyWith({
     String? decryptedText,
     DateTime? deletedForEveryoneAt,
@@ -194,6 +286,8 @@ class ConversationModel {
     this.peer,
     this.lastMessagePreview,
     this.lastMessageSenderId,
+    this.blocked = false,
+    this.blockedByMe = false,
   });
 
   final String id;
@@ -204,12 +298,18 @@ class ConversationModel {
   final String? lastMessagePreview;
   final String? lastMessageSenderId;
 
+  /// Either side blocked the other (only known from the conversation detail).
+  final bool blocked;
+  final bool blockedByMe;
+
   ConversationModel copyWith({
     int? unreadCount,
     DateTime? lastMessageAt,
     UserProfileModel? peer,
     String? lastMessagePreview,
     String? lastMessageSenderId,
+    bool? blocked,
+    bool? blockedByMe,
   }) {
     return ConversationModel(
       id: id,
@@ -219,6 +319,8 @@ class ConversationModel {
       peer: peer ?? this.peer,
       lastMessagePreview: lastMessagePreview ?? this.lastMessagePreview,
       lastMessageSenderId: lastMessageSenderId ?? this.lastMessageSenderId,
+      blocked: blocked ?? this.blocked,
+      blockedByMe: blockedByMe ?? this.blockedByMe,
     );
   }
 
@@ -233,6 +335,8 @@ class ConversationModel {
       peer: json['peer'] != null
           ? UserProfileModel.fromJson(json['peer'] as Map<String, dynamic>)
           : null,
+      blocked: (json['blocked'] as bool?) ?? false,
+      blockedByMe: (json['blockedByMe'] as bool?) ?? false,
     );
   }
 }

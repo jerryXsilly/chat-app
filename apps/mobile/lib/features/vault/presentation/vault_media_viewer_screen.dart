@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import '../../../core/theme/vela_theme.dart';
@@ -80,6 +80,12 @@ class _VaultMediaViewerScreenState extends ConsumerState<VaultMediaViewerScreen>
 
   @override
   Widget build(BuildContext context) {
+    if(ref.watch(vaultControllerProvider).status!=VaultStatus.unlocked){
+      _videoController?.pause();
+      _imageBytes=null;
+      WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)Navigator.of(context).pop();});
+      return const Scaffold(backgroundColor:Colors.black);
+    }
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(

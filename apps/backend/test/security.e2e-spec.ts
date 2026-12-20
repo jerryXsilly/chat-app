@@ -12,6 +12,7 @@ describe('Security & API Guardrails (e2e)', () => {
     const mockPrisma = {
       $connect: jest.fn(),
       $disconnect: jest.fn(),
+      $queryRaw: jest.fn().mockResolvedValue([{ ok: 1 }]),
       otpVerification: { create: jest.fn() },
     };
 
@@ -43,6 +44,12 @@ describe('Security & API Guardrails (e2e)', () => {
     const res = await request(app.getHttpServer()).get('/api/v1/health').expect(200);
     expect(res.body.status).toBe('ok');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
+  });
+
+  it('hides email codes when no delivery provider is configured', async () => {
+    const res = await request(app.getHttpServer()).get('/api/v1/auth/options').expect(200);
+    expect(res.body).toMatchObject({ usernamePassword: true, recoveryCode: true });
+    if (!process.env.OTP_PROVIDER || process.env.OTP_PROVIDER === 'off') expect(res.body.emailOtp).toBe(false);
   });
 
   it('rejects unauthenticated access to protected endpoints', async () => {

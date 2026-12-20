@@ -11,6 +11,10 @@ import {
 } from 'class-validator';
 import { VaultMediaType } from '@prisma/client';
 
+export class RecoveryEnvelopeDto {
+ @IsString() @MaxLength(85000) recoveryEnvelope!:string;
+}
+
 export class CreateVaultAlbumDto {
   @IsOptional()
   @IsUUID()

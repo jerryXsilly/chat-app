@@ -43,11 +43,17 @@ class SecureTokenStorage {
   Future<String?> getRefreshToken() => _storage.read(key: _kRefreshToken);
   Future<String?> getSessionId() => _storage.read(key: _kSessionId);
 
+  /// Last known profile (JSON), so the app opens signed-in while offline.
+  static const _kCachedProfile = 'vela_cached_me';
+  Future<void> saveProfileJson(String json) => _storage.write(key: _kCachedProfile, value: json);
+  Future<String?> getProfileJson() => _storage.read(key: _kCachedProfile);
+
   Future<void> clear() async {
     await Future.wait([
       _storage.delete(key: _kAccessToken),
       _storage.delete(key: _kRefreshToken),
       _storage.delete(key: _kSessionId),
+      _storage.delete(key: _kCachedProfile),
     ]);
   }
 }

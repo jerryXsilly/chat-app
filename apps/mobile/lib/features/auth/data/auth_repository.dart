@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import '../../../core/config/app_config.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +25,10 @@ class AuthRepository {
     if (!kIsWeb && Platform.isAndroid) return 'Android Device';
     return 'Web Client';
   }
+
+  Future<Map<String,dynamic>> options() async => (await _client.dio.get<Map<String,dynamic>>('/auth/options')).data!;
+  Future<void> rotateCode(String password,String code)async{
+ try {await _client.dio.post<void>('/auth/recovery/rotate',data:{'currentPassword':password,'recoveryCode':code});} catch(e){throw ApiClient.parseError(e);} }
 
   Future<void> requestOtp({
     required String identifier,
@@ -66,7 +72,8 @@ class AuthRepository {
   }
 
   Future<UserModel> signup({
-    required String verificationToken,
+    String? verificationToken,
+    String? recoveryCode,
     String? email,
     String? phoneE164,
     required String password,
@@ -77,7 +84,8 @@ class AuthRepository {
       final res = await _client.dio.post<Map<String, dynamic>>(
         '/auth/signup',
         data: {
-          'verificationToken': verificationToken,
+          if(verificationToken!=null)'verificationToken': verificationToken,
+          if(recoveryCode!=null)'recoveryCode':recoveryCode,
           if (email != null) 'email': email.trim(),
           if (phoneE164 != null) 'phoneE164': phoneE164.trim(),
           'password': password,
@@ -128,14 +136,18 @@ class AuthRepository {
   }
 
   Future<void> confirmRecovery({
-    required String verificationToken,
+    String? verificationToken,String? username,String? recoveryCode,
+    String? newRecoveryCode,
     required String newPassword,
   }) async {
     try {
       await _client.dio.post<void>(
         '/auth/recovery/confirm',
         data: {
-          'verificationToken': verificationToken,
+          if(verificationToken!=null)'verificationToken': verificationToken,
+          if(username!=null)'username': username,
+          if(recoveryCode!=null)'recoveryCode':recoveryCode,
+          if(newRecoveryCode!=null)'newRecoveryCode':newRecoveryCode,
           'newPassword': newPassword,
         },
       );
@@ -144,13 +156,28 @@ class AuthRepository {
     }
   }
 
+  /// Restores the saved session. While the server is unreachable the last
+  /// known profile is used, so opening the app offline does not sign out.
   Future<UserModel?> restoreSession() async {
     final token = await _storage.getAccessToken();
     if (token == null || token.isEmpty) return null;
     try {
       return await fetchMe();
-    } catch (_) {
-      await _storage.clear();
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        await _storage.clear();
+        return null;
+      }
+      if (e.isNetwork || (e.statusCode ?? 0) >= 500) {
+        final cached = await _storage.getProfileJson();
+        if (cached != null) {
+          try {
+            return UserModel.fromJson(jsonDecode(cached) as Map<String, dynamic>);
+          } catch (_) {
+            // Unreadable cache: fall through to signed-out.
+          }
+        }
+      }
       return null;
     }
   }
@@ -158,7 +185,21 @@ class AuthRepository {
   Future<UserModel> fetchMe() async {
     try {
       final res = await _client.dio.get<Map<String, dynamic>>('/users/me');
-      return UserModel.fromJson(res.data!);
+      final user = UserModel.fromJson(res.data!);
+      // Only the public profile fields the app needs offline are cached.
+      await _storage.saveProfileJson(jsonEncode({
+        'id': user.id,
+        'isVerified': user.isVerified,
+        'profile': {
+          'userId': user.profile.userId,
+          'username': user.profile.username,
+          'displayName': user.profile.displayName,
+          'bio': user.profile.bio,
+          'avatarObjectKey': user.profile.avatarObjectKey,
+          'publicIdentityKey': user.profile.publicIdentityKey,
+        },
+      }));
+      return user;
     } catch (e) {
       throw ApiClient.parseError(e);
     }
@@ -211,7 +252,7 @@ class AuthRepository {
 
       final uploadDio = Dio();
       await uploadDio.put<void>(
-        uploadUrl,
+        AppConfig.transferUrl(uploadUrl),
         data: Stream.fromIterable([bytes]),
         options: Options(
           headers: {
@@ -254,6 +295,16 @@ class AuthRepository {
   Future<void> revokeSession(String sessionId) async {
     try {
       await _client.dio.delete<void>('/auth/sessions/$sessionId');
+    } catch (e) {
+      throw ApiClient.parseError(e);
+    }
+  }
+
+  /// Signs out all other devices. Returns how many sessions were ended.
+  Future<int> revokeOtherSessions() async {
+    try {
+      final res = await _client.dio.delete<Map<String, dynamic>>('/auth/sessions');
+      return (res.data?['revoked'] as num?)?.toInt() ?? 0;
     } catch (e) {
       throw ApiClient.parseError(e);
     }
@@ -355,13 +406,46 @@ class AuthRepository {
     }
   }
 
-  Future<void> deleteAccount() async {
+  /// Permanently deletes the account on the server (password required).
+  Future<void> deleteAccount(String password) async {
     try {
-      await _client.dio.delete<void>('/users/me');
+      await _client.dio.delete<void>('/users/me', data: {'password': password});
     } catch (e) {
       throw ApiClient.parseError(e);
-    } finally {
-      await _storage.clear();
+    }
+    await _storage.clear();
+  }
+
+  /// Publishes a brand-new chat identity key (password required). Used when
+  /// the old key is lost and no linked device can transfer it.
+  Future<void> resetIdentityKey({required String password, required String publicIdentityKey}) async {
+    try {
+      await _client.dio.post<void>(
+        '/users/me/identity-key/reset',
+        data: {'password': password, 'publicIdentityKey': publicIdentityKey},
+      );
+    } catch (e) {
+      throw ApiClient.parseError(e);
+    }
+  }
+
+  /// Short-lived link to a user's profile photo, or null when there is none.
+  Future<String?> avatarUrl(String userId) async {
+    try {
+      final res = await _client.dio.get<Map<String, dynamic>>('/users/$userId/avatar');
+      final url = res.data?['url'] as String?;
+      return url == null ? null : AppConfig.transferUrl(url);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return null;
+      throw ApiClient.parseError(e);
+    }
+  }
+
+  Future<void> removeAvatar() async {
+    try {
+      await _client.dio.patch<void>('/users/me', data: {'avatarObjectKey': ''});
+    } catch (e) {
+      throw ApiClient.parseError(e);
     }
   }
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only decrypted files the user explicitly opens are shareable. -->
+<paths>
+    <cache-path name="vela_shared" path="vela_shared/" />
+</paths>

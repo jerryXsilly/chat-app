@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/vault_models.dart';
 import 'vault_controller.dart';
@@ -70,13 +70,16 @@ class VaultSettingsScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> backup(BuildContext context,VaultController notifier)async{
+    try{await notifier.syncCloudBackupNow();if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Backup finished. Keep your vault recovery key.')));}catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Backup failed. $e')));}
+  }
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(vaultControllerProvider);
     final meta = state.metadata;
     final notifier = ref.read(vaultControllerProvider.notifier);
 
-    if (meta == null) {
+    if (meta == null || state.status!=VaultStatus.unlocked) {
       return Scaffold(
         appBar: AppBar(title: const Text('Vault Security')),
         body: const Center(child: Text('Unlock Vault to manage security settings.')),
@@ -130,9 +133,10 @@ class VaultSettingsScreen extends ConsumerWidget {
                   value: meta.cloudBackupEnabled,
                   onChanged: (v) async {
                     await notifier.updateSettings(cloudBackupEnabled: v);
-                    if (v) await notifier.syncCloudBackupNow();
+                    if (v && context.mounted)await backup(context,notifier);
                   },
                 ),
+              if(meta.cloudBackupEnabled)ListTile(title:const Text('Back up now'),leading:const Icon(Icons.sync),onTap:()=>backup(context,notifier)),
               ],
             ),
           ),

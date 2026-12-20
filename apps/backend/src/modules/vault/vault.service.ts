@@ -1,7 +1,8 @@
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { getSignedUrl, checkStored, removeStored } from '../../storage';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -46,13 +47,20 @@ export class VaultService {
       }),
     ]);
 
+    const user = await this.prisma.user.findUniqueOrThrow({where:{id:userId},select:{vaultRecovery:true}});
     return {
+      recoveryEnvelope:user.vaultRecovery,
       albums,
       items: items.map((item) => ({
         ...item,
         blobSizeBytes: Number(item.blobSizeBytes),
       })),
     };
+  }
+
+  async putRecovery(userId:string, recoveryEnvelope:string) {
+    await this.prisma.user.update({where:{id:userId},data:{vaultRecovery:recoveryEnvelope}});
+    return {saved:true};
   }
 
   async createAlbum(userId: string, dto: CreateVaultAlbumDto) {
@@ -140,18 +148,26 @@ export class VaultService {
       }
     }
 
-    const item = await this.prisma.vaultItem.create({
-      data: {
-        id: dto.id ?? uuidv4(),
-        userId,
-        albumId: dto.albumId ?? null,
-        mediaType: dto.mediaType,
-        blobObjectKey: dto.blobObjectKey,
-        encryptedMetaBlob: dto.encryptedMetaBlob,
-        metaNonce: dto.metaNonce,
-        blobSizeBytes: BigInt(dto.blobSizeBytes),
-      },
-    });
+    await checkStored(this.s3Client, this.getBucket(), dto.blobObjectKey, dto.blobSizeBytes);
+    const item = await this.prisma.vaultItem
+      .create({
+        data: {
+          id: dto.id ?? uuidv4(),
+          userId,
+          albumId: dto.albumId ?? null,
+          mediaType: dto.mediaType,
+          blobObjectKey: dto.blobObjectKey,
+          encryptedMetaBlob: dto.encryptedMetaBlob,
+          metaNonce: dto.metaNonce,
+          blobSizeBytes: BigInt(dto.blobSizeBytes),
+        },
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new ConflictException('This item is already backed up');
+        }
+        throw error;
+      });
 
     return {
       ...item,
@@ -193,6 +209,7 @@ export class VaultService {
       throw new ForbiddenException('Unauthorized vault item access');
     }
 
+    await removeStored(this.s3Client, this.getBucket(),item.blobObjectKey);
     await this.prisma.vaultItem.update({
       where: { id: itemId },
       data: { deletedAt: new Date() },

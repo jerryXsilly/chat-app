@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class VelaColors {
   // Primary Accent (Deep Teal — distinct from WhatsApp green & Telegram blue)

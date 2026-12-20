@@ -3,7 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
-import { ConsoleOtpProvider } from './otp/console-otp.provider';
+import { EmailOtpProvider } from './otp/email-otp.provider';
 import { OTP_DELIVERY_PROVIDER } from './otp/otp-delivery.interface';
 import { JwtStrategy } from './strategies/jwt.strategy';
 
@@ -15,7 +15,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     JwtStrategy,
     {
       provide: OTP_DELIVERY_PROVIDER,
-      useClass: ConsoleOtpProvider,
+      useClass: EmailOtpProvider,
     },
   ],
   exports: [AuthService],

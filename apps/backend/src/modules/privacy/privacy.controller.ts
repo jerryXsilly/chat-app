@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -34,12 +35,12 @@ export class PrivacyController {
   }
 
   @Post('blocks/:userId')
-  blockUser(@CurrentUser() user: AuthenticatedUser, @Param('userId') targetUserId: string) {
+  blockUser(@CurrentUser() user: AuthenticatedUser, @Param('userId', ParseUUIDPipe) targetUserId: string) {
     return this.privacyService.blockUser(user.userId, targetUserId);
   }
 
   @Delete('blocks/:userId')
-  unblockUser(@CurrentUser() user: AuthenticatedUser, @Param('userId') targetUserId: string) {
+  unblockUser(@CurrentUser() user: AuthenticatedUser, @Param('userId', ParseUUIDPipe) targetUserId: string) {
     return this.privacyService.unblockUser(user.userId, targetUserId);
   }
 

@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -33,7 +34,7 @@ export class MessagesController {
   @Delete(':id')
   async deleteMessage(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') messageId: string,
+    @Param('id', ParseUUIDPipe) messageId: string,
     @Query('scope') scope: 'me' | 'everyone' = 'me',
   ) {
     const normalizedScope = scope === 'everyone' ? 'everyone' : 'me';

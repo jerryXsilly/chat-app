@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateReportDto, UpdatePrivacyDto } from './dto/privacy.dto';
 
@@ -43,10 +43,16 @@ export class PrivacyService {
     });
   }
 
+  private async assertUserExists(id: string) {
+    const exists = await this.prisma.user.findUnique({ where: { id }, select: { id: true } });
+    if (!exists) throw new NotFoundException('User not found');
+  }
+
   async blockUser(userId: string, targetUserId: string) {
     if (userId === targetUserId) {
       throw new BadRequestException('Cannot block yourself');
     }
+    await this.assertUserExists(targetUserId);
     await this.prisma.blockedUser.upsert({
       where: {
         blockerId_blockedId: { blockerId: userId, blockedId: targetUserId },
@@ -67,6 +73,15 @@ export class PrivacyService {
   async reportUser(userId: string, dto: CreateReportDto) {
     if (userId === dto.reportedUserId) {
       throw new BadRequestException('Cannot report yourself');
+    }
+    await this.assertUserExists(dto.reportedUserId);
+    if (dto.messageId) {
+      // Only a message from the reported user, in a conversation the reporter is part of.
+      const message = await this.prisma.message.findFirst({
+        where: { id: dto.messageId, senderId: dto.reportedUserId, conversation: { participants: { some: { userId } } } },
+        select: { id: true },
+      });
+      if (!message) throw new NotFoundException('Message not found');
     }
     const report = await this.prisma.userReport.create({
       data: {

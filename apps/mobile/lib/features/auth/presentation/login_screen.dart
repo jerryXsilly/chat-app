@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../data/auth_repository.dart';
@@ -17,6 +17,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _passwordController = TextEditingController();
   final _otpController = TextEditingController();
 
+  bool _email=false; bool _console=false;
+  @override void initState(){super.initState();ref.read(authRepositoryProvider).options().then((options){if(mounted)setState((){_email=options['emailOtp']==true;_console=options['console']==true;});}).catchError((Object _){});}
   bool _useOtpMode = false;
   bool _otpSent = false;
   bool _obscurePassword = true;
@@ -31,12 +33,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
-  String _inferChannel(String identifier) {
-    return identifier.contains('@') ? 'EMAIL' : 'PHONE';
-  }
+  // Only email codes exist (no SMS); a username cannot receive a code.
+  String _inferChannel(String identifier) => 'EMAIL';
+
+  bool _looksLikeEmail(String value) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value.trim());
 
   Future<void> _requestLoginOtp() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!_looksLikeEmail(_identifierController.text)) {
+      setState(() => _error = 'Codes are sent by email. Enter the verified email address of your account, or sign in with your password.');
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -50,7 +57,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           );
       setState(() => _otpSent = true);
     } catch (e) {
-      setState(() => _error = e.toString());
+      if(mounted)setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -82,7 +89,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             );
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      if(mounted)setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -109,13 +116,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Sign in using your registered email or phone number (+E.164).',
+                  _email ? 'Use your username or a verified email address.' : 'Use your username and password.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                   ),
                 ),
                 const SizedBox(height: 24),
-                SegmentedButton<bool>(
+                if(_email) SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('Password')),
                     ButtonSegment(value: true, label: Text('One-Time Code')),
@@ -132,12 +139,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 TextFormField(
                   controller: _identifierController,
                   keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(
-                    labelText: 'Email or Phone (+14155552671)',
-                    prefixIcon: Icon(Icons.alternate_email_rounded),
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: _useOtpMode ? 'Verified email address' : (_email ? 'Username or verified email' : 'Username'),
+                    prefixIcon: const Icon(Icons.alternate_email_rounded),
                   ),
                   validator: (v) =>
-                      (v == null || v.trim().length < 3) ? 'Enter email or phone' : null,
+                      (v == null || v.trim().length < 3) ? 'Enter your username or email' : null,
                 ),
                 const SizedBox(height: 16),
                 if (!_useOtpMode)
@@ -162,6 +170,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         : null,
                   )
                 else ...[
+                  if(_console) const Text('Development codes appear in the server console.'),
                   if (!_otpSent)
                     FilledButton.tonal(
                       onPressed: _loading ? null : _requestLoginOtp,

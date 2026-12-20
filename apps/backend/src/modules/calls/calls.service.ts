@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CallStatus, NotificationType, VisibilityScope } from '@prisma/client';
+import { AccountStatus, CallStatus, NotificationType, VisibilityScope } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConversationsService } from '../conversations/conversations.service';
 
@@ -13,13 +13,17 @@ export class CallsService {
     private readonly conversationsService: ConversationsService,
   ) {}
 
+  /**
+   * ICE servers for WebRTC. Calls on the same Wi-Fi need none. A public STUN
+   * server (free, no account) helps across most home routers; a TURN relay
+   * (for example a self-hosted coturn) is only used when TURN_URL and
+   * TURN_SHARED_SECRET are both configured.
+   */
   getIceServers(userId: string) {
     const stunUrl = this.config.get<string>('STUN_URL', 'stun:stun.l.google.com:19302');
-    const turnUrl = this.config.get<string>('TURN_URL', 'turn:localhost:3478');
-    const turnSecret = this.config.get<string>(
-      'TURN_SHARED_SECRET',
-      'REPLACE_WITH_STRONG_TURN_SHARED_SECRET',
-    );
+    const turnUrl = this.config.get<string>('TURN_URL', '');
+    const turnSecret = this.config.get<string>('TURN_SHARED_SECRET', '');
+    if (!turnUrl || !turnSecret) return {ttlSeconds:0,iceServers:stunUrl?[{urls:[stunUrl]}]:[]};
     const ttlSeconds = Number(this.config.get('TURN_CREDENTIAL_TTL_SECONDS', 3600));
     const expiryTimestamp = Math.floor(Date.now() / 1000) + ttlSeconds;
     const username = `${expiryTimestamp}:${userId}`;
@@ -28,7 +32,7 @@ export class CallsService {
     return {
       ttlSeconds,
       iceServers: [
-        { urls: [stunUrl] },
+        ...(stunUrl ? [{ urls: [stunUrl] }] : []),
         {
           urls: [turnUrl],
           username,
@@ -36,6 +40,26 @@ export class CallsService {
         },
       ],
     };
+  }
+
+  /** A user is busy while they have a ringing or connected call that is not stale. */
+  private async isBusy(userId: string) {
+    const now = Date.now();
+    const active = await this.prisma.callHistory.findFirst({
+      where: {
+        OR: [{ callerId: userId }, { calleeId: userId }],
+        AND: [
+          {
+            OR: [
+              { status: CallStatus.RINGING, startedAt: { gt: new Date(now - 60_000) } },
+              { status: CallStatus.CONNECTED, startedAt: { gt: new Date(now - 12 * 3_600_000) } },
+            ],
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    return !!active;
   }
 
   async initiateCall(callerId: string, conversationId: string) {
@@ -47,6 +71,7 @@ export class CallsService {
         user: {
           select: {
             id: true,
+            status: true,
             profile: {
               select: {
                 username: true,
@@ -62,7 +87,7 @@ export class CallsService {
 
     const caller = participants.find((p) => p.userId === callerId)?.user;
     const callee = participants.find((p) => p.userId !== callerId)?.user;
-    if (!callee) {
+    if (!callee || (callee.status && callee.status !== AccountStatus.ACTIVE)) {
       throw new NotFoundException('Call recipient not found');
     }
 
@@ -71,6 +96,9 @@ export class CallsService {
     if (callee.privacySettings?.allowCallsFrom === VisibilityScope.NOBODY) {
       throw new ForbiddenException('Recipient does not accept calls');
     }
+
+    if (await this.isBusy(callerId)) throw new ConflictException('You are already in a call');
+    if (await this.isBusy(callee.id)) throw new ConflictException('User is busy on another call');
 
     const call = await this.prisma.callHistory.create({
       data: {
@@ -94,12 +122,10 @@ export class CallsService {
     if (call.calleeId !== userId) {
       throw new ForbiddenException('Only recipient can accept the call');
     }
-    if (call.status !== CallStatus.RINGING) {
-      return call;
-    }
+    if(call.status!==CallStatus.RINGING)throw new ForbiddenException('Call no longer ringing');
 
     return this.prisma.callHistory.update({
-      where: { id: callId },
+      where: { id:callId,status:CallStatus.RINGING },
       data: {
         status: CallStatus.CONNECTED,
         connectedAt: new Date(),
@@ -113,17 +139,26 @@ export class CallsService {
     if (call.calleeId !== userId && call.callerId !== userId) {
       throw new ForbiddenException('Not part of this call');
     }
-    if (call.status !== CallStatus.RINGING) {
-      return call;
-    }
+    if(call.status!==CallStatus.RINGING)throw new ForbiddenException('Call no longer ringing');
 
     return this.prisma.callHistory.update({
-      where: { id: callId },
+      where: { id:callId,status:CallStatus.RINGING },
       data: {
         status: CallStatus.REJECTED,
         endedAt: new Date(),
       },
     });
+  }
+
+  async missIfRinging(id:string){
+    const changed=await this.prisma.callHistory.updateMany({where:{id,status:'RINGING'},data:{status:'MISSED',endedAt:new Date()}});
+    if(!changed.count)return false;
+    const call=await this.prisma.callHistory.findUniqueOrThrow({where:{id}});
+    await this.saveMissed(call);return true;
+  }
+  private async saveMissed(call:{id:string;calleeId:string;callerId:string;conversationId:string}){
+    if((await this.prisma.userPrivacySettings.findUnique({where:{userId:call.calleeId}}))?.notifyCalls===false)return;
+    await this.prisma.notification.create({data:{userId:call.calleeId,type:NotificationType.MISSED_CALL,title:'Missed video call',bodyPreview:'You missed a video call',payloadJson:{callId:call.id,conversationId:call.conversationId,callerId:call.callerId}}});
   }
 
   async endCall(userId: string, callId: string) {
@@ -157,28 +192,14 @@ export class CallsService {
       },
     });
 
-    if (isMissed) {
-      await this.prisma.notification.create({
-        data: {
-          userId: call.calleeId,
-          type: NotificationType.MISSED_CALL,
-          title: 'Missed Video Call',
-          bodyPreview: 'You missed a video call',
-          payloadJson: {
-            callId: call.id,
-            conversationId: call.conversationId,
-            callerId: call.callerId,
-          },
-        },
-      });
-    }
-
+    if(isMissed)await this.saveMissed(call);
     return { call: updated, missed: isMissed };
   }
 
   async getPeerForCall(userId: string, callId: string): Promise<string> {
     const call = await this.prisma.callHistory.findUnique({ where: { id: callId } });
     if (!call) throw new NotFoundException('Call not found');
+    if(call.status!=='CONNECTED')throw new ForbiddenException('Call is not connected');
     if (call.callerId === userId) return call.calleeId;
     if (call.calleeId === userId) return call.callerId;
     throw new ForbiddenException('Not part of this call');

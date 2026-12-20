@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -11,6 +12,7 @@ import {
 import { AuthenticatedUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import {
+  RecoveryEnvelopeDto,
   CreateVaultAlbumDto,
   CreateVaultItemDto,
   PresignVaultUploadDto,
@@ -28,6 +30,11 @@ export class VaultController {
     return this.vaultService.sync(user.userId);
   }
 
+  @Post('recovery')
+  saveRecovery(@CurrentUser() user:AuthenticatedUser,@Body() dto:RecoveryEnvelopeDto) {
+    return this.vaultService.putRecovery(user.userId,dto.recoveryEnvelope);
+  }
+
   @Post('albums')
   createAlbum(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateVaultAlbumDto) {
     return this.vaultService.createAlbum(user.userId, dto);
@@ -36,14 +43,14 @@ export class VaultController {
   @Patch('albums/:id')
   updateAlbum(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') albumId: string,
+    @Param('id', ParseUUIDPipe) albumId: string,
     @Body() dto: UpdateVaultAlbumDto,
   ) {
     return this.vaultService.updateAlbum(user.userId, albumId, dto);
   }
 
   @Delete('albums/:id')
-  deleteAlbum(@CurrentUser() user: AuthenticatedUser, @Param('id') albumId: string) {
+  deleteAlbum(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) albumId: string) {
     return this.vaultService.deleteAlbum(user.userId, albumId);
   }
 
@@ -63,13 +70,13 @@ export class VaultController {
   @Get('items/:id/presign-download')
   presignBlobDownload(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') itemId: string,
+    @Param('id', ParseUUIDPipe) itemId: string,
   ) {
     return this.vaultService.presignBlobDownload(user.userId, itemId);
   }
 
   @Delete('items/:id')
-  deleteItem(@CurrentUser() user: AuthenticatedUser, @Param('id') itemId: string) {
+  deleteItem(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) itemId: string) {
     return this.vaultService.deleteItem(user.userId, itemId);
   }
 }

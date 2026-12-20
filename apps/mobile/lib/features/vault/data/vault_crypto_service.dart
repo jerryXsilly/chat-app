@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 import 'vault_models.dart';
+import '../../auth/presentation/auth_controller.dart';
 
 abstract class KeyValueSecureStore {
   Future<String?> read(String key);
@@ -107,12 +108,13 @@ class VaultCryptoService {
   VaultCryptoService({
     KeyValueSecureStore? store,
     LocalAuthentication? localAuth,
-    this.kdfIterations = 210000,
+    this.kdfIterations = 210000, this.accountId='standalone',
   })  : _store = store ?? FlutterKeyValueSecureStore(),
         _localAuth = localAuth ?? LocalAuthentication();
 
-  static const _kVaultMetadata = 'vela_vault_metadata_v1';
-  static const _kBiometricVmk = 'vela_vault_biometric_vmk_v1';
+  final String accountId;
+  String get _kVaultMetadata=>'vela_vault_metadata_v1_$accountId';
+  String get _kBiometricVmk=>'vela_vault_biometric_vmk_v1_$accountId';
 
   final KeyValueSecureStore _store;
   final LocalAuthentication _localAuth;
@@ -204,7 +206,7 @@ class VaultCryptoService {
   String _formatRecoveryKey(Uint8List bytes) {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     final chars = <String>[];
-    for (final b in bytes.take(24)) {
+    for (final b in bytes) {
       chars.add(alphabet[b % alphabet.length]);
     }
     final groups = <String>[];
@@ -222,6 +224,7 @@ class VaultCryptoService {
     required VaultAuthMode authMode,
     required bool enableBiometrics,
   }) async {
+    validateSecret(secret,authMode);
     final vmkBytes = _randomBytes(32);
     final vmk = SecretKey(vmkBytes);
     final salt = _randomBytes(16);
@@ -237,7 +240,7 @@ class VaultCryptoService {
       aad: utf8.encode('vmk:secret'),
     );
 
-    final recoveryKey = _formatRecoveryKey(_randomBytes(24));
+    final recoveryKey = _formatRecoveryKey(_randomBytes(52));
     final recoveryWrappingKey = await _deriveKeyFromRecovery(recoveryKey);
     final wrappedRecovery = await _wrapWithKey(
       vmkBytes,
@@ -312,6 +315,18 @@ class VaultCryptoService {
     return SecretKey(base64Decode(rawVmk));
   }
 
+  void validateSecret(String s,VaultAuthMode mode){
+    if(mode==VaultAuthMode.pin?!RegExp(r'^\d{4,8}$').hasMatch(s):s.length<8)throw StateError('Use a 4–8 digit PIN or at least 8 password characters.');
+  }
+  Future<SecretKey> unwrapRecovery(String recoveryKey,String wrapped)async=>SecretKey(await _unwrapWithKey(wrapped,await _deriveKeyFromRecovery(recoveryKey),aad:utf8.encode('vmk:recovery')));
+  Future<void> installRestored(SecretKey key,String wrapped,String pin)async{
+    validateSecret(pin,VaultAuthMode.pin);
+    if(await isInitialized())throw StateError('A vault already exists');
+    final salt=_randomBytes(16);
+    final kek=await _deriveKekFromSecret(secret:pin,salt:salt,iterations:kdfIterations);
+    final secret=await _wrapWithKey(await key.extractBytes(),kek,aad:utf8.encode('vmk:secret'));
+    await _saveMetadata(VaultMetadata(authMode:VaultAuthMode.pin,saltB64:base64Encode(salt),iterations:kdfIterations,wrappedVmkSecretB64:secret,wrappedVmkRecoveryB64:wrapped,biometricEnabled:false,autoLockSeconds:30,cloudBackupEnabled:false));
+  }
   Future<SecretKey> recoverWithRecoveryKey({
     required String recoveryKey,
     required String newSecret,
@@ -328,6 +343,7 @@ class VaultCryptoService {
     );
 
     final salt = _randomBytes(16);
+    validateSecret(newSecret,newAuthMode);
     final newKek = await _deriveKekFromSecret(
       secret: newSecret,
       salt: salt,
@@ -360,6 +376,7 @@ class VaultCryptoService {
     final vmkBytes = await vmk.extractBytes();
     final meta = (await loadMetadata())!;
     final salt = _randomBytes(16);
+    validateSecret(newSecret,newAuthMode);
     final newKek = await _deriveKekFromSecret(
       secret: newSecret,
       salt: salt,
@@ -483,5 +500,6 @@ class VaultCryptoService {
 }
 
 final vaultCryptoServiceProvider = Provider<VaultCryptoService>((ref) {
-  return VaultCryptoService();
+  final id=ref.watch(authControllerProvider.select((s)=>s.valueOrNull?.id));
+  return VaultCryptoService(accountId:id??'signed-out');
 });

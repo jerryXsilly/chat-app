@@ -1,3 +1,4 @@
+import { ObjectsController } from './storage';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -19,7 +20,7 @@ import { PrismaModule } from './prisma/prisma.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['.env', '../../infra/env/backend.env.example'],
+      envFilePath: '.env',
     }),
     ThrottlerModule.forRoot([
       {
@@ -39,7 +40,7 @@ import { PrismaModule } from './prisma/prisma.module';
     NotificationsModule,
     RealtimeModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, ObjectsController],
   providers: [
     {
       provide: APP_GUARD,

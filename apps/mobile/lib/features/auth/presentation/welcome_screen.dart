@@ -1,21 +1,26 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/vela_theme.dart';
 
-class WelcomeScreen extends StatelessWidget {
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/config/app_config.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/storage/secure_token_storage.dart';
+
+class WelcomeScreen extends ConsumerWidget {
   const WelcomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Spacer(),
+              const _ServerButton(),
               Container(
                 width: 72,
                 height: 72,
@@ -44,7 +49,7 @@ class WelcomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               Text(
-                'Vela keeps conversations fast and uncluttered while protecting personal media inside a hardware-backed AES-256-GCM Secure Vault.',
+                'Share messages and media directly with people you trust. Keep private photos and videos in a separate locked vault.',
                 style: theme.textTheme.bodyLarge?.copyWith(
                   color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
                   height: 1.45,
@@ -59,8 +64,8 @@ class WelcomeScreen extends StatelessWidget {
               const SizedBox(height: 14),
               const _FeatureRow(
                 icon: Icons.videocam_outlined,
-                title: '1:1 WebRTC Video Calling',
-                subtitle: 'Encrypted peer-to-peer calls with reliable NAT traversal.',
+                title: '1:1 Voice & Video Calls',
+                subtitle: 'Peer-to-peer calls encrypted with DTLS-SRTP.',
               ),
               const SizedBox(height: 14),
               const _FeatureRow(
@@ -68,7 +73,7 @@ class WelcomeScreen extends StatelessWidget {
                 title: 'Zero-Knowledge Secure Vault',
                 subtitle: 'Biometric & PIN protected vault isolated from your gallery.',
               ),
-              const Spacer(),
+              const SizedBox(height:22),
               FilledButton(
                 onPressed: () => context.push('/auth/signup'),
                 child: const Text('Create Account'),
@@ -88,6 +93,115 @@ class WelcomeScreen extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Lets a phone point the app at the Vela backend running on a PC.
+class _ServerButton extends ConsumerStatefulWidget {
+  const _ServerButton();
+
+  @override
+  ConsumerState<_ServerButton> createState() => _ServerButtonState();
+}
+
+class _ServerButtonState extends ConsumerState<_ServerButton> {
+  Future<void> _edit() async {
+    final ctrl = TextEditingController(text: Uri.parse(AppConfig.apiBaseUrl).origin);
+    String? error;
+    var busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          Future<void> connect() async {
+            update(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              await AppConfig.setServer(ctrl.text);
+              // Sessions belong to a server; start clean on the new one.
+              await ref.read(secureTokenStorageProvider).clear();
+              ref.read(apiClientProvider).dio.options.baseUrl = AppConfig.apiBaseUrl;
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                setState(() {});
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Connected to Vela')));
+              }
+            } on FormatException catch (e) {
+              if (ctx.mounted) {
+                update(() {
+                  busy = false;
+                  error = e.message;
+                });
+              }
+            } catch (_) {
+              if (ctx.mounted) {
+                update(() {
+                  busy = false;
+                  error = 'Could not reach a Vela server at that address. Check that the PC server is running, '
+                      'the phone is on the same Wi-Fi, and the firewall allows port 3000.';
+                });
+              }
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Connect to Vela'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Enter the address shown by Start-Vela on your PC.'),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Wi-Fi: http://<PC address>:3000\nUSB (adb reverse): http://127.0.0.1:3000\nEmulator: http://10.0.2.2:3000\n'
+                    'Use plain HTTP only on a trusted home network.',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: ctrl,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    enabled: !busy,
+                    onSubmitted: (_) => busy ? null : connect(),
+                    decoration: InputDecoration(labelText: 'Server address', errorText: error, errorMaxLines: 4),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(onPressed: busy ? null : connect, child: Text(busy ? 'Checking…' : 'Connect')),
+            ],
+          );
+        },
+      ),
+    );
+    ctrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final origin = Uri.parse(AppConfig.apiBaseUrl).origin;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Server: $origin',
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.dns_outlined),
+          label: const Text('Server'),
+          onPressed: _edit,
+        ),
+      ],
     );
   }
 }

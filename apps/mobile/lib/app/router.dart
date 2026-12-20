@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../features/auth/presentation/auth_controller.dart';
@@ -6,6 +6,7 @@ import '../features/auth/presentation/login_screen.dart';
 import '../features/auth/presentation/recovery_screen.dart';
 import '../features/auth/presentation/signup_screen.dart';
 import '../features/auth/presentation/welcome_screen.dart';
+import '../features/calls/presentation/calls_history_screen.dart';
 import '../features/calls/presentation/video_call_screen.dart';
 import '../features/chat/presentation/chat_thread_screen.dart';
 import '../features/home/presentation/main_shell_screen.dart';
@@ -16,12 +17,22 @@ import '../features/settings/presentation/sessions_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/users/presentation/user_search_screen.dart';
 
+/// The router is created once. Auth changes only re-run the redirect (via
+/// [refreshListenable]); rebuilding the router on every profile update would
+/// throw away the navigation stack.
 final routerProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authControllerProvider);
+  final authChanges = ValueNotifier<int>(0);
+  ref.listen(authControllerProvider, (prev, next) {
+    final signedInChanged = (prev?.valueOrNull == null) != (next.valueOrNull == null);
+    if (signedInChanged || prev?.isLoading != next.isLoading) authChanges.value++;
+  });
+  ref.onDispose(authChanges.dispose);
 
-  return GoRouter(
+  final router = GoRouter(
     initialLocation: '/welcome',
+    refreshListenable: authChanges,
     redirect: (BuildContext context, GoRouterState state) {
+      final authState = ref.read(authControllerProvider);
       if (authState.isLoading) return null;
       final isLoggedIn = authState.valueOrNull != null;
       final location = state.matchedLocation;
@@ -71,6 +82,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, __) => const VideoCallScreen(),
       ),
       GoRoute(
+        path: '/calls',
+        builder: (_, __) => const CallsHistoryScreen(),
+      ),
+      GoRoute(
         path: '/settings/edit-profile',
         builder: (_, __) => const EditProfileScreen(),
       ),
@@ -88,4 +103,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(router.dispose);
+  return router;
 });

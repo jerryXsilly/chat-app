@@ -45,6 +45,26 @@ export class NotificationsService {
     return { read: true };
   }
 
+  async markAllRead(userId: string) {
+    const res = await this.prisma.notification.updateMany({
+      where: { userId, readAt: null },
+      data: { readAt: new Date() },
+    });
+    return { read: res.count };
+  }
+
+  /** Opening a conversation also clears its message notifications. */
+  async markConversationNotificationsRead(userId: string, conversationId: string) {
+    await this.prisma.notification.updateMany({
+      where: { userId, readAt: null, payloadJson: { path: ['conversationId'], equals: conversationId } },
+      data: { readAt: new Date() },
+    });
+  }
+
+  async unreadCount(userId: string) {
+    return { unread: await this.prisma.notification.count({ where: { userId, readAt: null } }) };
+  }
+
   async dispatchPush(params: {
     userId: string;
     type: NotificationType;
@@ -76,10 +96,7 @@ export class NotificationsService {
       select: { id: true, platform: true, fcmToken: true, voipToken: true },
     });
 
-    const fcmConfigured = Boolean(this.config.get<string>('FCM_PROJECT_ID'));
-    const apnsConfigured = Boolean(this.config.get<string>('APNS_KEY_ID'));
-
-    // Persist notification record
+    // Persist an inbox entry even when the recipient has no live sockets.
     const record = await this.prisma.notification.create({
       data: {
         userId: params.userId,
@@ -87,18 +104,12 @@ export class NotificationsService {
         title: params.title,
         bodyPreview: params.bodyPreview,
         payloadJson: params.payload,
-        deliveredAt: fcmConfigured || apnsConfigured ? new Date() : null,
+        deliveredAt:null,
       },
     });
 
-    if (!fcmConfigured && !apnsConfigured) {
-      this.logger.debug(
-        `Push credentials not configured; queued notification ${record.id} for ${sessions.length} devices`,
-      );
-    }
-
     return {
-      sent: fcmConfigured || apnsConfigured,
+      sent:false,
       deviceCount: sessions.length,
       notificationId: record.id,
     };

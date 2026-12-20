@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/auth_repository.dart';
 import 'auth_controller.dart';
+import 'account_code.dart';
 
 class SignupScreen extends ConsumerStatefulWidget {
   const SignupScreen({super.key});
@@ -16,13 +17,17 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   final _displayNameController = TextEditingController();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _confirmController = TextEditingController();
 
-  String _channel = 'EMAIL';
-  int _step = 0; // 0: contact, 1: otp, 2: profile
+  static const _channel = 'EMAIL';
+  bool _email=false; bool _console=false;
+  int _step = 2; // 0: contact, 1: otp, 2: profile
   String? _verificationToken;
   bool _loading = false;
   String? _error;
 
+  @override
+  void initState(){super.initState();ref.read(authRepositoryProvider).options().then((options){if(mounted)setState((){_email=options['emailOtp']==true;_console=options['console']==true;});}).catchError((Object _){});}
   @override
   void dispose() {
     _contactController.dispose();
@@ -30,13 +35,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     _displayNameController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
+    _confirmController.dispose();
     super.dispose();
   }
 
   Future<void> _sendOtp() async {
     final identifier = _contactController.text.trim();
-    if (identifier.length < 3) {
-      setState(() => _error = 'Enter a valid email or phone number');
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(identifier)) {
+      setState(() => _error = 'Enter a valid email address');
       return;
     }
     setState(() {
@@ -51,7 +57,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           );
       setState(() => _step = 1);
     } catch (e) {
-      setState(() => _error = e.toString());
+      if(mounted)setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -79,19 +85,31 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         _step = 2;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      if(mounted)setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _completeSignup() async {
-    if (_verificationToken == null) return;
+    if(_loading)return;
     final displayName = _displayNameController.text.trim();
     final username = _usernameController.text.trim().toLowerCase();
     final password = _passwordController.text;
-    if (displayName.isEmpty || username.length < 3 || password.length < 8) {
-      setState(() => _error = 'Fill display name, username (3+ chars), and password (8+ chars)');
+    if (displayName.isEmpty || displayName.length > 80) {
+      setState(() => _error = 'Enter a display name (up to 80 characters).');
+      return;
+    }
+    if (!RegExp(r'^[a-z0-9_]{3,30}$').hasMatch(username)) {
+      setState(() => _error = 'Usernames have 3–30 lowercase letters, numbers or _.');
+      return;
+    }
+    if (password.length < 8 || password.length > 128) {
+      setState(() => _error = 'Choose a password of 8–128 characters.');
+      return;
+    }
+    if (password != _confirmController.text) {
+      setState(() => _error = 'The passwords do not match.');
       return;
     }
     setState(() {
@@ -99,17 +117,16 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
       _error = null;
     });
     try {
-      final identifier = _contactController.text.trim();
+      final code=await showNewAccountCode(context);
+      if(code==null || !mounted)return;
       await ref.read(authControllerProvider.notifier).signup(
-            verificationToken: _verificationToken!,
-            email: _channel == 'EMAIL' ? identifier : null,
-            phoneE164: _channel == 'PHONE' ? identifier : null,
+            verificationToken:_verificationToken,recoveryCode:code,
             password: password,
             username: username,
             displayName: displayName,
           );
     } catch (e) {
-      setState(() => _error = e.toString());
+      if(mounted)setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -126,28 +143,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              LinearProgressIndicator(
-                value: (_step + 1) / 3,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              const SizedBox(height: 20),
               if (_step == 0) ...[
                 Text(
                   'Verify your contact',
                   style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
-                const Text('Choose email or phone number to receive a 6-digit OTP.'),
-                const SizedBox(height: 20),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'EMAIL', label: Text('Email')),
-                    ButtonSegment(value: 'PHONE', label: Text('Phone')),
-                  ],
-                  selected: {_channel},
-                  onSelectionChanged: (s) => setState(() => _channel = s.first),
-                ),
-                const SizedBox(height: 16),
+                const Text('Verify your email address with a six-digit code.'),
+                const SizedBox(height:16),
                 TextField(
                   controller: _contactController,
                   keyboardType:
@@ -167,7 +170,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                   style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
-                Text('We sent a 6-digit code to ${_contactController.text.trim()}.'),
+                Text(_console?'Check the development server console for the code.':'We sent a 6-digit code to ${_contactController.text.trim()}.'),
                 const SizedBox(height: 20),
                 TextField(
                   controller: _otpController,
@@ -186,6 +189,10 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                   style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 16),
+                const Text('Create a username and password. No phone number or email required.'),
+                if(_email && _verificationToken==null) TextButton(onPressed:()=>setState(()=>_step=0),child:const Text('Add a verified email instead')),
+                if(_verificationToken!=null) const Text('Email verified'),
+                const SizedBox(height:16),
                 TextField(
                   controller: _displayNameController,
                   decoration: const InputDecoration(labelText: 'Display Name'),
@@ -193,6 +200,8 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                 const SizedBox(height: 14),
                 TextField(
                   controller: _usernameController,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   decoration: const InputDecoration(
                     labelText: 'Username (lowercase, underscores)',
                     prefixText: '@',
@@ -202,7 +211,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                 TextField(
                   controller: _passwordController,
                   obscureText: true,
+                  autofillHints: const [AutofillHints.newPassword],
                   decoration: const InputDecoration(labelText: 'Password (8+ chars)'),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _confirmController,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Repeat password'),
                 ),
                 const SizedBox(height: 20),
                 FilledButton(

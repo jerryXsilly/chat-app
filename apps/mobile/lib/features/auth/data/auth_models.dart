@@ -19,6 +19,25 @@ class UserProfileModel {
   final bool isOnline;
   final DateTime? lastSeenAt;
 
+  UserProfileModel copyWith({
+    String? displayName,
+    String? avatarObjectKey,
+    String? publicIdentityKey,
+    bool? isOnline,
+    DateTime? lastSeenAt,
+  }) {
+    return UserProfileModel(
+      userId: userId,
+      username: username,
+      displayName: displayName ?? this.displayName,
+      bio: bio,
+      avatarObjectKey: avatarObjectKey ?? this.avatarObjectKey,
+      publicIdentityKey: publicIdentityKey ?? this.publicIdentityKey,
+      isOnline: isOnline ?? this.isOnline,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+    );
+  }
+
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
     return UserProfileModel(
       userId: json['userId'] as String,

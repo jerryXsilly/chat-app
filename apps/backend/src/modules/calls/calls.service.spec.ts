@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CallStatus, VisibilityScope } from '@prisma/client';
 import { ConversationsService } from '../conversations/conversations.service';
@@ -15,8 +15,10 @@ describe('CallsService', () => {
       callHistory: {
         create: jest.fn(),
         findUnique: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue(null),
         update: jest.fn(),
       },
+      userPrivacySettings:{findUnique:jest.fn()},
       notification: { create: jest.fn() },
     };
     conversationsService = {
@@ -39,6 +41,22 @@ describe('CallsService', () => {
     expect(res.iceServers).toHaveLength(2);
     expect(res.iceServers[1].username).toMatch(/^\d+:u1$/);
     expect(res.iceServers[1].credential).toBeTruthy();
+  });
+
+  it('offers only STUN when no TURN relay is configured', () => {
+    const local = new CallsService(prisma, new ConfigService({ STUN_URL: 'stun:stun.example.org:3478' }), conversationsService);
+    const res = local.getIceServers('u1');
+    expect(res.iceServers).toEqual([{ urls: ['stun:stun.example.org:3478'] }]);
+  });
+
+  it('reports a busy recipient instead of ringing', async () => {
+    prisma.conversationParticipant.findMany.mockResolvedValue([
+      { userId: 'u1', user: { id: 'u1', profile: { username: 'a', displayName: 'A' } } },
+      { userId: 'u2', user: { id: 'u2', profile: { username: 'b', displayName: 'B' }, privacySettings: {} } },
+    ]);
+    prisma.callHistory.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'other-call' });
+    await expect(service.initiateCall('u1', 'conv-1')).rejects.toThrow(ConflictException);
+    expect(prisma.callHistory.create).not.toHaveBeenCalled();
   });
 
   it('rejects call initiation if recipient disallows calls', async () => {

@@ -5,7 +5,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AccountStatus, ConversationType, VisibilityScope } from '@prisma/client';
+import {messageInclude,messageView} from '../messages/message-view';
 import { PrismaService } from '../../prisma/prisma.service';
+import { publishConversationRead } from '../realtime/realtime-events';
 
 @Injectable()
 export class ConversationsService {
@@ -106,6 +108,7 @@ export class ConversationsService {
       include: {
         conversation: {
           include: {
+            messages:{where:{receipts:{none:{userId:currentUserId,deletedAt:{not:null}}}},orderBy:[{createdAt:'desc'},{id:'desc'}],take:1,include:messageInclude},
             participants: {
               include: {
                 user: {
@@ -121,50 +124,20 @@ export class ConversationsService {
           },
         },
       },
-      orderBy: {
-        conversation: { lastMessageAt: 'desc' },
-      },
+      // Conversations without messages go last (Postgres sorts NULL first on DESC).
+      orderBy: [
+        { conversation: { lastMessageAt: { sort: 'desc', nulls: 'last' } } },
+        { conversation: { createdAt: 'desc' } },
+      ],
     });
 
-    const lastMessageIds = memberships
-      .map((m) => m.conversation.lastMessageId)
-      .filter((id): id is string => Boolean(id));
-
-    const lastMessages = lastMessageIds.length
-      ? await this.prisma.message.findMany({
-          where: { id: { in: lastMessageIds } },
-          include: {
-            receipts: true,
-          },
-        })
-      : [];
-
-    const lastMessageMap = new Map(lastMessages.map((msg) => [msg.id, msg]));
-
+    const blocked=await this.prisma.blockedUser.findMany({where:{OR:[{blockerId:currentUserId},{blockedId:currentUserId}]}});
+    const hidden=new Set(blocked.flatMap(b=>[b.blockerId,b.blockedId]));
     return memberships.map((membership) => {
       const base = this.formatConversation(membership.conversation, currentUserId);
-      const lastMsg = membership.conversation.lastMessageId
-        ? lastMessageMap.get(membership.conversation.lastMessageId) ?? null
-        : null;
-
-      return {
-        ...base,
-        unreadCount: membership.unreadCount,
-        mutedUntil: membership.mutedUntil,
-        lastMessage: lastMsg
-          ? {
-              id: lastMsg.id,
-              senderId: lastMsg.senderId,
-              type: lastMsg.type,
-              ciphertext: lastMsg.deletedForEveryoneAt ? '' : lastMsg.ciphertext,
-              nonce: lastMsg.nonce,
-              ephemeralPubKey: lastMsg.ephemeralPubKey,
-              deletedForEveryoneAt: lastMsg.deletedForEveryoneAt,
-              createdAt: lastMsg.createdAt,
-              receipts: lastMsg.receipts,
-            }
-          : null,
-      };
+      const last=membership.conversation.messages[0];
+      if(base.peer && hidden.has(base.peer.userId)) {base.peer.isOnline=false;base.peer.lastSeenAt=null;}
+      return {...base,unreadCount:membership.unreadCount,mutedUntil:membership.mutedUntil,lastMessageId:last?.id??null,lastMessageAt:last?.createdAt??null,lastMessage:last?messageView(last,currentUserId):null};
     });
   }
 
@@ -208,26 +181,11 @@ export class ConversationsService {
             cursor: { id: cursor },
           }
         : {}),
-      orderBy: { createdAt: 'desc' },
-      include: {
-        replyTo: {
-          select: {
-            id: true,
-            senderId: true,
-            type: true,
-            ciphertext: true,
-            nonce: true,
-            ephemeralPubKey: true,
-            deletedForEveryoneAt: true,
-          },
-        },
-        receipts: true,
-        attachments: true,
-      },
+      orderBy:[{createdAt:'desc'},{id:'desc'}], include:messageInclude,
     });
 
     return {
-      items: messages,
+      items: messages.map(m=>messageView(m,userId)),
       nextCursor: messages.length === safeLimit ? messages[messages.length - 1].id : null,
     };
   }
@@ -245,7 +203,7 @@ export class ConversationsService {
           senderId: { not: userId },
         },
       },
-      select: { messageId: true },
+      select: { messageId: true },orderBy:{message:{createdAt:'asc'}},
     });
 
     const messageIds = unreadReceipts.map((r) => r.messageId);
@@ -253,13 +211,13 @@ export class ConversationsService {
     await this.prisma.$transaction([
       ...(messageIds.length > 0
         ? [
+            this.prisma.messageReceipt.updateMany({where:{userId,messageId:{in:messageIds},deliveredAt:null},data:{deliveredAt:now}}),
             this.prisma.messageReceipt.updateMany({
               where: {
                 userId,
                 messageId: { in: messageIds },
               },
               data: {
-                deliveredAt: now,
                 readAt: now,
               },
             }),
@@ -278,11 +236,46 @@ export class ConversationsService {
       }),
     ]);
 
+    // Relayed to the peer (read receipts, if enabled) and to the reader's other
+    // devices by the realtime gateway, for both the REST and the socket path.
+    publishConversationRead({ conversationId, readerId: userId, messageIds, readAt: now });
+
     return {
       conversationId,
       readMessageIds: messageIds,
       readAt: now,
     };
+  }
+
+  /** A single conversation (with the peer's public key) for one of its participants. */
+  async getForUser(conversationId: string, userId: string) {
+    const membership = await this.assertParticipant(conversationId, userId);
+    const conversation = await this.prisma.conversation.findUniqueOrThrow({
+      where: { id: conversationId },
+      include: {
+        participants: {
+          include: { user: { select: { id: true, profile: true, privacySettings: true } } },
+        },
+      },
+    });
+    const base = this.formatConversation(conversation, userId);
+    if (base.peer) {
+      const blocked = await this.prisma.blockedUser.findFirst({
+        where: {
+          OR: [
+            { blockerId: userId, blockedId: base.peer.userId },
+            { blockerId: base.peer.userId, blockedId: userId },
+          ],
+        },
+        select: { blockerId: true },
+      });
+      if (blocked) {
+        base.peer.isOnline = false;
+        base.peer.lastSeenAt = null;
+      }
+      return { ...base, unreadCount: membership.unreadCount, blockedByMe: blocked?.blockerId === userId, blocked: !!blocked };
+    }
+    return { ...base, unreadCount: membership.unreadCount, blockedByMe: false, blocked: false };
   }
 
   private formatConversation(
