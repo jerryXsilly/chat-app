@@ -1,0 +1,41 @@
+workflows:
+  ios-simulator-appetize:
+    name: Flutter iOS Simulator (Appetize)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get Flutter dependencies
+        script: |
+          flutter pub get
+      - name: Install CocoaPods dependencies
+        script: |
+          if [ -f "ios/Podfile" ]; then
+            (cd ios && pod install)
+          fi
+      - name: Build iOS Simulator app (.app)
+        script: |
+          # Simulator builds do not require Apple signing certificates and only support --debug.
+          # If your project uses flavors, add: --flavor <flavor_name>
+          flutter build ios --debug --simulator --no-codesign
+      - name: Package .app bundle as .zip for Appetize
+        script: |
+          set -euo pipefail
+          SIM_DIR="build/ios/iphonesimulator"
+          APP_PATH=$(find "$SIM_DIR" -maxdepth 1 -name "*.app" -print -quit)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: No .app bundle found in $SIM_DIR"
+            exit 1
+          fi
+          APP_BUNDLE=$(basename "$APP_PATH")
+          APP_NAME="${APP_BUNDLE%.app}"
+          OUTPUT_DIR="$(pwd)/build/appetize"
+          mkdir -p "$OUTPUT_DIR"
+          cd "$SIM_DIR"
+          zip -r -y "$OUTPUT_DIR/${APP_NAME}-simulator.zip" "$APP_BUNDLE"
+          echo "Created Appetize simulator archive: $OUTPUT_DIR/${APP_NAME}-simulator.zip"
+    artifacts:
+      - build/appetize/*-simulator.zip
